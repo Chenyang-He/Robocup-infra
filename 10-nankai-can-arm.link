@@ -1,0 +1,8 @@
+# Persistent name for the Piper/candleLight USB-CAN adapter.
+[Match]
+Driver=gs_usb
+Property=ID_SERIAL_SHORT=002E001A5547571120343930
+
+[Link]
+NamePolicy=
+Name=can_arm

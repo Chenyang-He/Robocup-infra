@@ -1,0 +1,12 @@
+# 手工备份残留（历史 .bak 文件）
+*.bak
+*.bak.*
+*.bak-*
+
+# 整机配置备份目录
+device-config-backup-*/
+modes-backup-*/
+
+# Python
+__pycache__/
+*.py[cod]

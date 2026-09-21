@@ -1,0 +1,10 @@
+# No robot devices and no raw USB bus mount by default.
+# The entry script adds only explicitly selected, identity-checked cameras.
+services:
+  robot-dev:
+    extends:
+      file: compose.common.yaml
+      service: robot-dev
+    labels:
+      org.nankai.robot-dev.mode: dev
+      org.nankai.robot-dev.cameras: none

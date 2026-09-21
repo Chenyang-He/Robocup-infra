@@ -1,0 +1,62 @@
+# Stable identities and least-privilege access for the currently installed robot devices.
+
+# WheelTec CH343 serial devices. The symlinks follow the physical device across USB ports.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="0002", GROUP:="devteam", MODE:="0660", SYMLINK+="wheeltec_controller"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="0001", GROUP:="devteam", MODE:="0660", SYMLINK+="wheeltec_lidar"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="0006", GROUP:="devteam", MODE:="0660", SYMLINK+="wheeltec_mmwave_radar"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="0004", GROUP:="devteam", MODE:="0660", SYMLINK+="wheeltec_mic"
+
+# Role aliases: the startup selector rejects multiple approved cameras of one model.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b3a", ATTR{serial}=="261443062945|261143060065", SYMLINK+="robot/cameras/d435i/usb"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b5b", ATTR{serial}=="255323074186|255323072043", SYMLINK+="robot/cameras/d405/usb"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b3a", ATTRS{serial}=="261443062945|261143060065", SYMLINK+="robot/cameras/d435i/if-$env{ID_USB_INTERFACE_NUM}-index-$attr{index}"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATTRS{serial}=="255323074186|255323072043", SYMLINK+="robot/cameras/d405/if-$env{ID_USB_INTERFACE_NUM}-index-$attr{index}"
+
+# Speaker has no serial: a single 0d8c:0012 is required by the preflight.
+# Match USB ancestors directly; PCM nodes do not inherit ID_VENDOR_ID properties.
+SUBSYSTEM=="sound", KERNEL=="controlC*", ATTRS{idVendor}=="0d8c", ATTRS{idProduct}=="0012", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/speaker_control"
+SUBSYSTEM=="sound", KERNEL=="pcmC*D0p", ATTRS{idVendor}=="0d8c", ATTRS{idProduct}=="0012", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/speaker_playback"
+SUBSYSTEM=="sound", KERNEL=="controlC*", ATTRS{idVendor}=="2207", ATTRS{idProduct}=="0001", ATTRS{serial}=="bc00144082118722410", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/mic_control"
+SUBSYSTEM=="sound", KERNEL=="pcmC*D0c", ATTRS{idVendor}=="2207", ATTRS{idProduct}=="0001", ATTRS{serial}=="bc00144082118722410", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/mic_capture"
+
+# Intel RealSense D435i, udev serial 261443062945 (SDK serial 261622072338).
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b3a", ATTR{serial}=="261443062945", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b3a", ATTRS{serial}=="261443062945", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="media", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b3a", ATTRS{serial}=="261443062945", GROUP:="devteam", MODE:="0660"
+
+# Intel RealSense D405, udev serial 255323074186.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b5b", ATTR{serial}=="255323074186", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATTRS{serial}=="255323074186", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="media", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATTRS{serial}=="255323074186", GROUP:="devteam", MODE:="0660"
+
+# Orbbec ASTRA S has no unique serial on this unit; match its unique installed model.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2bc5", ATTR{idProduct}=="0402", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/astra_s"
+
+# Connected gs_usb-compatible CAN adapter. The raw USB symlink is diagnostic;
+# applications use the serial-matched SocketCAN name from the systemd .link file.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1d50", ATTR{idProduct}=="606f", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/usb_can"
+
+# BEGIN Nankai persistent net and camera names
+# Match the Piper USB-CAN adapter by its unique USB serial, not by USB position.
+
+# Match the ASIX USB Ethernet adapter by its unique hardware serial.
+
+# A RealSense exposes multiple V4L2 nodes. Serial + USB interface + V4L2 index
+# gives each node a stable path independent of /dev/videoN enumeration order.
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b3a", ATTRS{serial}=="261443062945", SYMLINK+="robot/cameras/d435i/if-$env{ID_USB_INTERFACE_NUM}-index-$attr{index}"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATTRS{serial}=="255323074186", SYMLINK+="robot/cameras/d405/if-$env{ID_USB_INTERFACE_NUM}-index-$attr{index}"
+# END Nankai persistent net and camera names
+
+# Alternate cameras approved on 2026-09-06. Retain the original camera rules.
+# D435i: USB 261143060065, SDK 261722075334.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b3a", ATTR{serial}=="261143060065", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b3a", ATTRS{serial}=="261143060065", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="media", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b3a", ATTRS{serial}=="261143060065", GROUP:="devteam", MODE:="0660"
+# D405: USB 255323072043, SDK 260522271306.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b5b", ATTR{serial}=="255323072043", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATTRS{serial}=="255323072043", GROUP:="devteam", MODE:="0660"
+SUBSYSTEM=="media", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATTRS{serial}=="255323072043", GROUP:="devteam", MODE:="0660"
+# Serial-scoped diagnostic links avoid collisions when two cameras of one model
+# are plugged in. The selector never uses these links to decide camera identity.
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b3a", ATTRS{serial}=="261143060065", SYMLINK+="robot/cameras/d435i/261143060065/if-$env{ID_USB_INTERFACE_NUM}-index-$attr{index}"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATTRS{serial}=="255323072043", SYMLINK+="robot/cameras/d405/255323072043/if-$env{ID_USB_INTERFACE_NUM}-index-$attr{index}"

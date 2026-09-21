@@ -1,0 +1,270 @@
+ARG BASE_IMAGE=nvcr.io/nvidia/l4t-jetpack:r36.4.0@sha256:34ccf0f3b63c6da9eee45f2e79de9bf7fdf3beda9abfd72bbf285ae9d40bb673
+FROM ${BASE_IMAGE}
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG TZ=Asia/Shanghai
+ARG ROS_DISTRO=humble
+ARG INSTALL_GUI=0
+ARG INSTALL_SLAM=0
+ARG INSTALL_REALSENSE=0
+ARG TEAM_GROUP=devteam
+ARG TEAM_GID=1003
+ARG TEAM_USERS="zhongche:1001:1004 wangpinbo:1002:1005 limingcheng:1003:1006 wanghaoyu:1004:1007 hechenyang:1005:1008 chenjiacheng:1006:1009 wangshaobo:1007:1010 shifengyuan:1008:1011 shishujun:1009:1012 meiyiwei:1010:1013"
+
+ENV TZ=${TZ} \
+    LANG=en_US.UTF-8 \
+    LC_ALL=en_US.UTF-8 \
+    ROS_DISTRO=${ROS_DISTRO} \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=all \
+    PATH=/usr/local/cuda/bin:${PATH} \
+    SHELL=/bin/bash
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl gnupg lsb-release locales tzdata \
+      build-essential gcc g++ make cmake ninja-build ccache pkg-config \
+      git git-lfs openssh-client rsync less vim tmux rhash \
+      gdb strace lsof iproute2 iputils-ping usbutils \
+      python3 python3-dev python3-pip python3-venv python3-setuptools python3-argcomplete \
+ && locale-gen en_US.UTF-8 zh_CN.UTF-8 \
+ && ln -snf /usr/share/zoneinfo/${TZ} /etc/localtime \
+ && dpkg-reconfigure -f noninteractive tzdata \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL https://mirrors.ustc.edu.cn/rosdistro/ros.key \
+      -o /usr/share/keyrings/ros-archive-keyring.gpg \
+ && echo "deb [arch=arm64 signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://mirrors.ustc.edu.cn/ros2/ubuntu jammy main" \
+      > /etc/apt/sources.list.d/ros2.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      python3-colcon-common-extensions python3-rosdep python3-vcstool \
+      ros-${ROS_DISTRO}-ros-base \
+      ros-${ROS_DISTRO}-rmw-fastrtps-cpp \
+      ros-${ROS_DISTRO}-rmw-cyclonedds-cpp \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN rosdep init 2>/dev/null || test -f /etc/ros/rosdep/sources.list.d/20-default.list
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libeigen3-dev libboost-all-dev libasio-dev \
+      libpcl-dev libopencv-dev libopenni2-dev \
+      libyaml-cpp-dev libtinyxml2-dev \
+      libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+      can-utils \
+      ros-${ROS_DISTRO}-navigation2 \
+      ros-${ROS_DISTRO}-nav2-bringup \
+      ros-${ROS_DISTRO}-cv-bridge \
+      ros-${ROS_DISTRO}-vision-msgs \
+      ros-${ROS_DISTRO}-image-transport \
+      ros-${ROS_DISTRO}-image-transport-plugins \
+      ros-${ROS_DISTRO}-pcl-conversions \
+      ros-${ROS_DISTRO}-pcl-ros \
+      ros-${ROS_DISTRO}-robot-localization \
+      ros-${ROS_DISTRO}-robot-state-publisher \
+      ros-${ROS_DISTRO}-joint-state-publisher \
+      ros-${ROS_DISTRO}-xacro \
+      ros-${ROS_DISTRO}-tf2-tools \
+ && if [ "${INSTALL_GUI}" = 1 ]; then apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-desktop; fi \
+ && if [ "${INSTALL_SLAM}" = 1 ]; then apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-cartographer-ros ros-${ROS_DISTRO}-rtabmap-ros ros-${ROS_DISTRO}-slam-toolbox; fi \
+ && if [ "${INSTALL_REALSENSE}" = 1 ]; then apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-realsense2-camera ros-${ROS_DISTRO}-realsense2-camera-msgs; fi \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ffmpeg \
+      pulseaudio-utils \
+      libpcap0.8-dev \
+      libuvc-dev \
+      v4l-utils \
+      ros-${ROS_DISTRO}-async-web-server-cpp \
+      ros-${ROS_DISTRO}-camera-info-manager \
+      ros-${ROS_DISTRO}-image-geometry \
+      ros-${ROS_DISTRO}-image-publisher \
+      ros-${ROS_DISTRO}-joy \
+      ros-${ROS_DISTRO}-radar-msgs \
+      ros-${ROS_DISTRO}-test-msgs \
+      ros-${ROS_DISTRO}-tf-transformations \
+      ros-${ROS_DISTRO}-turtlesim \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    test -z "$(getent group ${TEAM_GROUP} || true)"; \
+    test -z "$(getent group ${TEAM_GID} || true)"; \
+    groupadd --gid "${TEAM_GID}" "${TEAM_GROUP}"; \
+    for spec in ${TEAM_USERS}; do \
+      username="${spec%%:*}"; rest="${spec#*:}"; uid="${rest%%:*}"; gid="${rest##*:}"; \
+      test -z "$(getent passwd ${uid} || true)"; test -z "$(getent group ${gid} || true)"; \
+      groupadd --gid "${gid}" "${username}"; \
+      useradd --no-log-init --uid "${uid}" --gid "${gid}" --groups "${TEAM_GROUP},video,render,dialout" --home-dir "/srv/dev-workspace/homes/${username}" --create-home --shell /bin/bash "${username}"; \
+    done
+
+RUN git config --system user.useConfigOnly true \
+ && printf '%s\n' \
+      'source /opt/ros/${ROS_DISTRO}/setup.bash' \
+      'export RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}' \
+      'export XDG_CACHE_HOME=${XDG_CACHE_HOME:-/srv/dev-workspace/cache/${USER}}' \
+      'export PIP_CACHE_DIR=${PIP_CACHE_DIR:-/srv/dev-workspace/cache/${USER}/pip}' \
+      'export CCACHE_DIR=${CCACHE_DIR:-/srv/dev-workspace/cache/${USER}/ccache}' \
+      'umask 0002' \
+      'if [ -n "${USER:-}" ]; then export TMPDIR=/tmp/${USER}; mkdir -p "${TMPDIR}"; fi' \
+      > /etc/profile.d/robot-dev.sh \
+ && printf '%s\n' '[ -r /etc/profile.d/robot-dev.sh ] && source /etc/profile.d/robot-dev.sh' >> /etc/bash.bashrc \
+ && mkdir -p /srv/dev-workspace/repos /srv/dev-workspace/homes /srv/dev-workspace/cache \
+ && chown root:${TEAM_GID} /srv/dev-workspace \
+ && chmod 2770 /srv/dev-workspace
+
+WORKDIR /srv/dev-workspace
+CMD ["sleep", "infinity"]
+
+ARG INSTALL_ISAAC_ROS=0
+ARG ISAAC_ROS_RELEASE=3.2
+ARG FOUNDATIONPOSE_DEB_VERSION=3.2.14-0jammy
+ARG DEPTH_IMAGE_PROC_DEB_VERSION=3.2.5-0jammy
+
+RUN set -eux; \
+    if [ "${INSTALL_ISAAC_ROS}" = "1" ]; then \
+      test "${ISAAC_ROS_RELEASE}" = "3.2"; \
+      test "$(dpkg --print-architecture)" = "arm64"; \
+      mkdir -p /opt/nvidia/isaac-install; \
+      dpkg-query -W > /opt/nvidia/isaac-install/packages-before.tsv; \
+      curl -fsSL --retry 3 \
+        https://isaac.download.nvidia.com/isaac-ros/repos.key \
+        -o /tmp/isaac-ros.key; \
+      gpg --batch --yes --dearmor \
+        -o /usr/share/keyrings/nvidia-isaac-ros.gpg \
+        /tmp/isaac-ros.key; \
+      printf '%s\n' \
+        'deb [arch=arm64 signed-by=/usr/share/keyrings/nvidia-isaac-ros.gpg] https://isaac.download.nvidia.com/isaac-ros/release-3 jammy release-3.0' \
+        > /etc/apt/sources.list.d/nvidia-isaac-ros.list; \
+      printf '%s\n' \
+        'Package: libnvinfer* libnvonnxparsers* tensorrt* python3-libnvinfer*' \
+        'Pin: version 10.3.*' \
+        'Pin-Priority: 1000' \
+        > /etc/apt/preferences.d/isaac-tensorrt; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends --no-remove \
+        curl jq wget \
+        ros-humble-rclcpp-components \
+        ros-humble-vision-msgs \
+        "ros-humble-isaac-ros-foundationpose=${FOUNDATIONPOSE_DEB_VERSION}" \
+        "ros-humble-gxf-isaac-foundationpose=${FOUNDATIONPOSE_DEB_VERSION}" \
+        "ros-humble-isaac-ros-depth-image-proc=${DEPTH_IMAGE_PROC_DEB_VERSION}"; \
+      curl -fL --retry 3 \
+        https://github.com/CVCUDA/CV-CUDA/releases/download/v0.5.0-beta/nvcv-lib-0.5.0_beta_DP-cuda12-aarch64-linux.deb \
+        -o /tmp/isaac-nvcv-lib.deb; \
+      apt-get install -y --no-remove /tmp/isaac-nvcv-lib.deb; \
+      ldconfig; \
+      dpkg-query -W > /opt/nvidia/isaac-install/packages-after.tsv; \
+      rm -f /tmp/isaac-ros.key /tmp/isaac-nvcv-lib.deb; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# The 3.2.14 tracking component omits this installed GXF library from its RUNPATH.
+RUN set -eux; \
+    if [ "${INSTALL_ISAAC_ROS}" = "1" ]; then \
+      test -f /opt/ros/humble/share/gxf_isaac_message_compositor/gxf/lib/libgxf_isaac_message_compositor.so; \
+      printf '%s\n' /opt/ros/humble/share/gxf_isaac_message_compositor/gxf/lib \
+        > /etc/ld.so.conf.d/isaac-message-compositor.conf; \
+      ldconfig; \
+    fi
+
+
+# PiperX + ViSP 开发依赖
+ARG PYAGXARM_COMMIT=a13cd89fe17347dcced1f8c1d26ab2ed0c8a0d1b
+ARG VISP_COMMIT=7ba10de1217603b0593f6aa8346fdbad738c7c4c
+ARG PIPER_BUILD_JOBS=2
+
+# MoveIt Servo 是待评估的速度适配路线；需要时使用：
+# --build-arg INSTALL_PIPER_MOVEIT=1
+ARG INSTALL_PIPER_MOVEIT=0
+
+# 1. 系统和 ROS 依赖
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      python3-numpy \
+      python3-scipy \
+      python3-wheel \
+      ethtool \
+      libjpeg-dev \
+      libpng-dev \
+      libtiff-dev \
+      libxml2-dev \
+      libusb-1.0-0-dev \
+      libv4l-dev \
+      zlib1g-dev \
+      ros-${ROS_DISTRO}-ros2-control \
+      ros-${ROS_DISTRO}-ros2-controllers \
+      ros-${ROS_DISTRO}-controller-manager \
+      ros-${ROS_DISTRO}-control-msgs \
+      ros-${ROS_DISTRO}-trajectory-msgs \
+      ros-${ROS_DISTRO}-topic-tools \
+      ros-${ROS_DISTRO}-rosidl-default-generators \
+      ros-${ROS_DISTRO}-rosidl-default-runtime; \
+    if [ "${INSTALL_PIPER_MOVEIT}" = "1" ]; then \
+      apt-get install -y --no-install-recommends \
+        ros-${ROS_DISTRO}-moveit \
+        ros-${ROS_DISTRO}-moveit-servo; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
+
+# 2. PiperX Python SDK
+# 使用系统 Python，保证 ROS Python 节点能够直接导入。
+# NumPy/SciPy 由 apt 提供，不通过 pip 升级。
+RUN set -eux; \
+    mkdir -p /opt/piper/sources; \
+    git clone https://github.com/agilexrobotics/pyAgxArm.git \
+      /opt/piper/sources/pyAgxArm; \
+    git -C /opt/piper/sources/pyAgxArm checkout --detach \
+      "${PYAGXARM_COMMIT}"; \
+    test "$(git -C /opt/piper/sources/pyAgxArm rev-parse HEAD)" \
+      = "${PYAGXARM_COMMIT}"; \
+    python3 -m pip install --no-cache-dir \
+      "python-can==4.3.1" \
+      "typing-extensions==4.12.2"; \
+    python3 -m pip install --no-cache-dir --no-deps \
+      /opt/piper/sources/pyAgxArm; \
+    python3 -c \
+      'import pyAgxArm, can; from importlib.metadata import version; print("pyAgxArm:", version("pyAgxArm")); print("python-can:", version("python-can"))'
+
+# 3. ViSP C++ 开发库
+# 安装到 /usr/local，避免被 /srv/dev-workspace 的运行时挂载覆盖。
+RUN set -eux; \
+    git clone https://github.com/lagadic/visp.git \
+      /opt/piper/sources/visp; \
+    git -C /opt/piper/sources/visp checkout --detach \
+      "${VISP_COMMIT}"; \
+    test "$(git -C /opt/piper/sources/visp rev-parse HEAD)" \
+      = "${VISP_COMMIT}"; \
+    cmake \
+      -S /opt/piper/sources/visp \
+      -B /tmp/piper-visp-build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/usr/local \
+      -DBUILD_SHARED_LIBS=ON \
+      -DBUILD_TESTS=OFF \
+      -DBUILD_EXAMPLES=OFF \
+      -DBUILD_DEMOS=OFF \
+      -DBUILD_TUTORIALS=OFF \
+      -DBUILD_APPS=OFF \
+      -DBUILD_PYTHON_BINDINGS=OFF \
+      -DUSE_PCL=OFF \
+      -DUSE_REALSENSE2=OFF; \
+    cmake --build /tmp/piper-visp-build \
+      --parallel "${PIPER_BUILD_JOBS}"; \
+    cmake --install /tmp/piper-visp-build; \
+    ldconfig; \
+    test "$(pkg-config --modversion visp)" = "3.7.0"; \
+    rm -rf /tmp/piper-visp-build
+
+# 4. 保存镜像实际安装版本，便于后续复核
+RUN set -eux; \
+    mkdir -p /opt/piper/install-manifest; \
+    dpkg-query -W > /opt/piper/install-manifest/debian-packages.tsv; \
+    python3 -m pip freeze \
+      > /opt/piper/install-manifest/python-packages.txt; \
+    printf 'pyAgxArm=%s\nViSP=%s\n' \
+      "${PYAGXARM_COMMIT}" "${VISP_COMMIT}" \
+      > /opt/piper/install-manifest/source-commits.txt

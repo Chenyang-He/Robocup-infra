@@ -1,0 +1,8 @@
+# Persistent name for the robot ASIX USB Ethernet adapter.
+[Match]
+Driver=ax88179_178a
+Property=ID_SERIAL_SHORT=006C1FF7BF7461
+
+[Link]
+NamePolicy=
+Name=robot_usb_eth

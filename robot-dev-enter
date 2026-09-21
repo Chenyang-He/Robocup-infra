@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+user_name="${1:-${USER:-}}"
+if [[ "${1:-}" != "" ]]; then shift; fi
+case " ${ROBOT_DEV_USERS:-zhongche wangpinbo limingcheng wanghaoyu hechenyang chenjiacheng wangshaobo shifengyuan shishujun meiyiwei} " in
+  *" ${user_name} "*) ;;
+  *) echo "unsupported container user: ${user_name}" >&2; exit 2 ;;
+esac
+
+home_dir="/srv/dev-workspace/homes/${user_name}"
+work_dir="/srv/dev-workspace/repos/${user_name}"
+cache_dir="/srv/dev-workspace/cache/${user_name}"
+mkdir -p "${home_dir}" "${work_dir}" "${cache_dir}/pip" "${cache_dir}/ccache"
+
+exec_args=(
+  docker exec
+  --user "${user_name}"
+  --workdir "${work_dir}"
+  --env "HOME=${home_dir}"
+  --env "USER=${user_name}"
+  --env "LOGNAME=${user_name}"
+  --env "XDG_CACHE_HOME=${cache_dir}"
+  --env "PIP_CACHE_DIR=${cache_dir}/pip"
+  --env "CCACHE_DIR=${cache_dir}/ccache"
+)
+
+proxy_env_names=(
+  http_proxy https_proxy no_proxy all_proxy
+  HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY
+)
+
+for proxy_env_name in "${proxy_env_names[@]}"; do
+  if printenv "${proxy_env_name}" >/dev/null 2>&1; then
+    exec_args+=(--env "${proxy_env_name}")
+  fi
+done
+
+exec_args+=(robot-dev)
+if (($#)); then
+  exec "${exec_args[@]}" bash -lc "$*"
+else
+  exec "${exec_args[@]}" bash -l
+fi

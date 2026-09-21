@@ -1,0 +1,41 @@
+# Strict robot profile. Use robot-dev-start so identities are checked first.
+services:
+  robot-dev:
+    extends:
+      file: compose.common.yaml
+      service: robot-dev
+    labels:
+      org.nankai.robot-dev.mode: robot
+      org.nankai.robot-dev.cameras: both
+    volumes:
+      # Stable udev aliases resolve to the USB/video/sound nodes mapped below.
+      - type: bind
+        source: /dev/robot
+        target: /dev/robot
+        read_only: true
+      - type: bind
+        source: /dev/bus/usb
+        target: /dev/bus/usb
+    device_cgroup_rules:
+      - 'c 189:* rmw'
+    devices:
+      - "${D435I_VIDEO_0:?Run ./robot-dev-start up}:${D435I_VIDEO_0:?Run ./robot-dev-start up}"
+      - "${D435I_VIDEO_1:?Run ./robot-dev-start up}:${D435I_VIDEO_1:?Run ./robot-dev-start up}"
+      - "${D435I_VIDEO_2:?Run ./robot-dev-start up}:${D435I_VIDEO_2:?Run ./robot-dev-start up}"
+      - "${D435I_VIDEO_3:?Run ./robot-dev-start up}:${D435I_VIDEO_3:?Run ./robot-dev-start up}"
+      - "${D435I_VIDEO_4:?Run ./robot-dev-start up}:${D435I_VIDEO_4:?Run ./robot-dev-start up}"
+      - "${D435I_VIDEO_5:?Run ./robot-dev-start up}:${D435I_VIDEO_5:?Run ./robot-dev-start up}"
+      - "${D405_VIDEO_0:?Run ./robot-dev-start up}:${D405_VIDEO_0:?Run ./robot-dev-start up}"
+      - "${D405_VIDEO_1:?Run ./robot-dev-start up}:${D405_VIDEO_1:?Run ./robot-dev-start up}"
+      - "${D405_VIDEO_2:?Run ./robot-dev-start up}:${D405_VIDEO_2:?Run ./robot-dev-start up}"
+      - "${D405_VIDEO_3:?Run ./robot-dev-start up}:${D405_VIDEO_3:?Run ./robot-dev-start up}"
+      - "${D405_VIDEO_4:?Run ./robot-dev-start up}:${D405_VIDEO_4:?Run ./robot-dev-start up}"
+      - "${D405_VIDEO_5:?Run ./robot-dev-start up}:${D405_VIDEO_5:?Run ./robot-dev-start up}"
+      - "/dev/wheeltec_controller:/dev/wheeltec_controller"
+      - "/dev/wheeltec_lidar:/dev/wheeltec_lidar"
+      - "/dev/wheeltec_mmwave_radar:/dev/wheeltec_mmwave_radar"
+      - "/dev/wheeltec_mic:/dev/wheeltec_mic"
+      - "${SPEAKER_CONTROL:?Run ./robot-dev-start up}:${SPEAKER_CONTROL:?Run ./robot-dev-start up}"
+      - "${SPEAKER_PLAYBACK:?Run ./robot-dev-start up}:${SPEAKER_PLAYBACK:?Run ./robot-dev-start up}"
+      - "${MIC_CONTROL:?Run ./robot-dev-start up}:${MIC_CONTROL:?Run ./robot-dev-start up}"
+      - "${MIC_CAPTURE:?Run ./robot-dev-start up}:${MIC_CAPTURE:?Run ./robot-dev-start up}"

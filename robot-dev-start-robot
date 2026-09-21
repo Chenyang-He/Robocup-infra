@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+infra_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+compose_file="${infra_dir}/compose.yaml"
+udev_serial="${D435I_UDEV_SERIAL:-261443062945}"
+sdk_serial="${D435I_SDK_SERIAL:-261622072338}"
+d405_udev_serial="${D405_UDEV_SERIAL:-255323074186}"
+d405_sdk_serial="${D405_SDK_SERIAL:-260522274183}"
+arm_can_serial="${ARM_CAN_USB_SERIAL:-002E001A5547571120343930}"
+action="${1:-up}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ./robot-dev-start up       Resolve robot devices and recreate robot-dev.
+  ./robot-dev-start check    Verify the running container device mappings.
+  ./robot-dev-start down     Stop and remove robot-dev.
+EOF
+}
+
+case "${action}" in
+  up|check|down) ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+cd "${infra_dir}"
+
+if [[ "${action}" == "down" ]]; then
+  export SPEAKER_CONTROL=/dev/null SPEAKER_PLAYBACK=/dev/null
+  export MIC_CONTROL=/dev/null MIC_CAPTURE=/dev/null
+  # Required Compose variables are irrelevant while removing the service.
+  for index in {0..5}; do
+    export "D435I_VIDEO_${index}=/dev/null"
+    export "D405_VIDEO_${index}=/dev/null"
+  done
+  exec docker compose -f "${compose_file}" down
+fi
+
+resolve_serial_device() {
+  local logical_name="$1"
+  local expected_serial="$2"
+  local logical_path="/dev/${logical_name}"
+  local properties
+  local resolved_path
+
+  if [[ ! -L "${logical_path}" ]]; then
+    printf 'Required udev symlink is missing: %s\n' "${logical_path}" >&2
+    exit 10
+  fi
+  resolved_path="$(readlink -f -- "${logical_path}")"
+  if [[ ! -c "${resolved_path}" ]]; then
+    printf 'Resolved device is not a character device: %s -> %s\n' \
+      "${logical_path}" "${resolved_path}" >&2
+    exit 11
+  fi
+  properties="$(udevadm info --query=property --name="${resolved_path}")"
+  if ! grep -qx 'ID_VENDOR_ID=1a86' <<<"${properties}" ||
+     ! grep -qx 'ID_MODEL_ID=55d4' <<<"${properties}" ||
+     ! grep -qx "ID_SERIAL_SHORT=${expected_serial}" <<<"${properties}"; then
+    printf 'Unexpected identity for %s (expected 1a86:55d4 serial %s)\n' \
+      "${logical_path}" "${expected_serial}" >&2
+    exit 12
+  fi
+  if [[ ! -r "${resolved_path}" || ! -w "${resolved_path}" ]]; then
+    printf 'Device is not readable and writable by %s: %s\n' \
+      "$(id -un)" "${resolved_path}" >&2
+    exit 13
+  fi
+  printf 'Resolved %s (serial %s): %s\n' \
+    "${logical_path}" "${expected_serial}" "${resolved_path}"
+}
+
+resolve_serial_device wheeltec_controller 0002
+resolve_serial_device wheeltec_lidar 0001
+resolve_serial_device wheeltec_mmwave_radar 0006
+resolve_serial_device wheeltec_mic 0004
+
+# Identity-resolved native ALSA paths retain their real card numbers. Stable
+# aliases are shared through /dev/robot; no sound/input-wide cgroup grant.
+audio_environment="$(python3 "${infra_dir}/robot_audio_devices.py")"
+while IFS= read -r assignment; do
+  export "${assignment}"
+done <<< "${audio_environment}"
+
+if [[ ! -d /sys/class/net/can_arm ]]; then
+  printf 'Required arm SocketCAN interface is missing: can_arm\n' >&2
+  exit 19
+fi
+arm_can_properties="$(udevadm info --query=property --path=/sys/class/net/can_arm)"
+if ! grep -qx 'ID_NET_DRIVER=gs_usb' <<<"${arm_can_properties}" ||
+   ! grep -qx 'ID_VENDOR_ID=1d50' <<<"${arm_can_properties}" ||
+   ! grep -qx 'ID_MODEL_ID=606f' <<<"${arm_can_properties}" ||
+   ! grep -qx "ID_SERIAL_SHORT=${arm_can_serial}" <<<"${arm_can_properties}"; then
+  printf 'Unexpected identity for can_arm (expected gs_usb 1d50:606f serial %s)\n' \
+    "${arm_can_serial}" >&2
+  exit 20
+fi
+arm_can_snapshot() {
+  python3 -c '
+import json
+import subprocess
+
+link = json.loads(subprocess.check_output(
+    ["ip", "-j", "-details", "link", "show", "dev", "can_arm"],
+    text=True))[0]
+data = link["linkinfo"]["info_data"]
+
+print("up" if "UP" in link["flags"] else "down",
+      data.get("bittiming", {}).get("bitrate", 0),
+      data.get("state", "UNKNOWN"))
+'
+}
+
+ensure_arm_can_ready() {
+  local snapshot admin_state bitrate bus_state
+
+  snapshot="$(arm_can_snapshot)" || return
+  read -r admin_state bitrate bus_state <<< "${snapshot}"
+
+  # 仅 up 操作会配置接口；check 保持只读。
+  if [[ "${action}" == "up" && "${admin_state}" == "down" ]]; then
+    if (( EUID != 0 )); then
+      printf 'CAN setup requires host root; run robot-dev-start via sudo.\n' >&2
+      return 24
+    fi
+
+    ip link set dev can_arm type can bitrate 1000000 || return
+    ip link set dev can_arm up || return
+
+    snapshot="$(arm_can_snapshot)" || return
+    read -r admin_state bitrate bus_state <<< "${snapshot}"
+  fi
+
+  if [[ "${admin_state}" != "up" ||
+        "${bitrate}" != "1000000" ||
+        "${bus_state}" != "ERROR-ACTIVE" ]]; then
+    printf 'CAN not ready: admin=%s bitrate=%s state=%s; expected up/1000000/ERROR-ACTIVE.\n' \
+      "${admin_state}" "${bitrate}" "${bus_state}" >&2
+    return 25
+  fi
+
+  printf 'can_arm ready: bitrate=%s state=%s\n' \
+    "${bitrate}" "${bus_state}"
+}
+
+printf 'Resolved can_arm identity (gs_usb serial %s)\n' \
+  "${arm_can_serial}"
+
+shopt -s nullglob
+video_candidates=(/dev/video*)
+shopt -u nullglob
+d435i_devices=()
+for device in "${video_candidates[@]}"; do
+  [[ -c "${device}" ]] || continue
+  properties="$(udevadm info --query=property --name="${device}" 2>/dev/null || true)"
+  if grep -qx 'ID_VENDOR_ID=8086' <<<"${properties}" &&
+     grep -qx 'ID_MODEL_ID=0b3a' <<<"${properties}" &&
+     grep -qx "ID_SERIAL_SHORT=${udev_serial}" <<<"${properties}"; then
+    d435i_devices+=("${device}")
+  fi
+done
+
+if [[ "${#d435i_devices[@]}" -gt 0 ]]; then
+  mapfile -t d435i_devices < <(
+    printf '%s\n' "${d435i_devices[@]}" | sort -V
+  )
+fi
+if [[ "${#d435i_devices[@]}" -ne 6 ]]; then
+  printf 'Expected exactly 6 D435i UVC nodes for serial %s, found %d:\n' \
+    "${udev_serial}" "${#d435i_devices[@]}" >&2
+  printf '  %s\n' "${d435i_devices[@]:-none}" >&2
+  exit 3
+fi
+
+for index in "${!d435i_devices[@]}"; do
+  device="${d435i_devices[${index}]}"
+  if [[ ! -r "${device}" || ! -w "${device}" ]]; then
+    printf 'D435i node is not readable and writable by %s: %s\n' \
+      "$(id -un)" "${device}" >&2
+    exit 4
+  fi
+  export "D435I_VIDEO_${index}=${device}"
+done
+
+printf 'Resolved D435i %s UVC nodes: %s\n' \
+  "${udev_serial}" "${d435i_devices[*]}"
+
+d405_devices=()
+for device in "${video_candidates[@]}"; do
+  [[ -c "${device}" ]] || continue
+  properties="$(udevadm info --query=property --name="${device}" 2>/dev/null || true)"
+  if grep -qx 'ID_VENDOR_ID=8086' <<<"${properties}" &&
+     grep -qx 'ID_MODEL_ID=0b5b' <<<"${properties}" &&
+     grep -qx "ID_SERIAL_SHORT=${d405_udev_serial}" <<<"${properties}"; then
+    d405_devices+=("${device}")
+  fi
+done
+if [[ "${#d405_devices[@]}" -gt 0 ]]; then
+  mapfile -t d405_devices < <(
+    printf '%s\n' "${d405_devices[@]}" | sort -V
+  )
+fi
+if [[ "${#d405_devices[@]}" -ne 6 ]]; then
+  printf 'Expected exactly 6 D405 UVC nodes for serial %s, found %d:\n' \
+    "${d405_udev_serial}" "${#d405_devices[@]}" >&2
+  printf '  %s\n' "${d405_devices[@]:-none}" >&2
+  exit 17
+fi
+for index in "${!d405_devices[@]}"; do
+  device="${d405_devices[${index}]}"
+  if [[ ! -r "${device}" || ! -w "${device}" ]]; then
+    printf 'D405 node is not readable and writable by %s: %s\n' \
+      "$(id -un)" "${device}" >&2
+    exit 18
+  fi
+  export "D405_VIDEO_${index}=${device}"
+done
+printf 'Resolved D405 %s UVC nodes: %s\n' \
+  "${d405_udev_serial}" "${d405_devices[*]}"
+
+verify_user="${ROBOT_DEV_VERIFY_USER:-${SUDO_USER:-${USER:-}}}"
+if [[ -z "${verify_user}" || "${verify_user}" == "root" ]]; then
+  printf '%s\n' \
+    'Set ROBOT_DEV_VERIFY_USER to a normal robot-dev account.' >&2
+  exit 5
+fi
+
+if [[ "${action}" == "up" ]]; then
+  docker compose -f "${compose_file}" config >/dev/null
+  docker compose -f "${compose_file}" up -d --force-recreate
+fi
+
+container_state="$(docker inspect --format '{{.State.Status}}' robot-dev 2>/dev/null || true)"
+if [[ "${container_state}" != "running" ]]; then
+  printf 'robot-dev is not running: %s\n' "${container_state:-missing}" >&2
+  exit 6
+fi
+
+mapfile -t mapped_devices < <(
+  docker inspect --format \
+    '{{range .HostConfig.Devices}}{{println .PathOnHost}}{{end}}' robot-dev |
+    grep '^/dev/video' | sort -V
+)
+expected_video_devices=("${d435i_devices[@]}" "${d405_devices[@]}")
+mapfile -t expected_video_devices < <(
+  printf '%s\n' "${expected_video_devices[@]}" | sort -V
+)
+if [[ "${mapped_devices[*]}" != "${expected_video_devices[*]}" ]]; then
+  printf 'robot-dev UVC mapping is stale. Expected: %s; mapped: %s\n' \
+    "${expected_video_devices[*]}" "${mapped_devices[*]:-none}" >&2
+  exit 7
+fi
+
+declare -A expected_serial_mappings=(
+  [/dev/wheeltec_controller]="/dev/wheeltec_controller"
+  [/dev/wheeltec_lidar]="/dev/wheeltec_lidar"
+  [/dev/wheeltec_mmwave_radar]="/dev/wheeltec_mmwave_radar"
+  [/dev/wheeltec_mic]="/dev/wheeltec_mic"
+)
+for container_path in "${!expected_serial_mappings[@]}"; do
+  host_path="${expected_serial_mappings[${container_path}]}"
+  mapped_host_path="$(
+    docker inspect --format \
+      "{{range .HostConfig.Devices}}{{if eq .PathInContainer \"${container_path}\"}}{{.PathOnHost}}{{end}}{{end}}" \
+      robot-dev
+  )"
+  if [[ "${mapped_host_path}" != "${host_path}" ]]; then
+    printf 'robot-dev mapping is stale for %s. Expected host %s; mapped host %s\n' \
+      "${container_path}" "${host_path}" "${mapped_host_path:-none}" >&2
+    exit 14
+  fi
+  docker exec robot-dev test -c "${container_path}"
+done
+
+if ! docker exec robot-dev test -d /dev/bus/usb; then
+  printf 'robot-dev is missing /dev/bus/usb required by ASTRA S and D435i\n' >&2
+  exit 15
+fi
+
+# Check actual device numbers and normal-user permissions, including aliases.
+for device_path in "${SPEAKER_CONTROL}" "${SPEAKER_PLAYBACK}" \
+  "${MIC_CONTROL}" "${MIC_CAPTURE}" \
+  /dev/robot/audio/speaker_control /dev/robot/audio/speaker_playback \
+  /dev/robot/audio/mic_control /dev/robot/audio/mic_capture \
+  /dev/robot/cameras/d435i/usb /dev/robot/cameras/d405/usb \
+  /dev/robot/astra_s /dev/robot/usb_can \
+  /dev/wheeltec_controller /dev/wheeltec_lidar \
+  /dev/wheeltec_mmwave_radar /dev/wheeltec_mic; do
+  host_number="$(stat -Lc '%t:%T' "${device_path}")"
+  container_number="$(docker exec --user "${verify_user}" robot-dev bash -c \
+    'test -c "$1" && test -r "$1" && test -w "$1" && stat -Lc "%t:%T" "$1"' \
+    bash "${device_path}")"
+  if [[ "${host_number}" != "${container_number}" ]]; then
+    printf 'Stale container device: %s\n' "${device_path}" >&2
+    exit 26
+  fi
+done
+if ! docker exec robot-dev test -d /sys/class/net/can0; then
+  printf 'robot-dev cannot see host CAN interface can0\n' >&2
+  exit 16
+fi
+if ! docker exec robot-dev test -d /sys/class/net/can_arm; then
+  printf 'robot-dev cannot see arm SocketCAN interface can_arm\n' >&2
+  exit 22
+fi
+
+privileged="$(docker inspect --format '{{.HostConfig.Privileged}}' robot-dev)"
+if [[ "${privileged}" != "false" ]]; then
+  printf 'robot-dev unexpectedly has privileged=%s\n' "${privileged}" >&2
+  exit 8
+fi
+
+enumeration="$(
+  docker exec --user "${verify_user}" robot-dev bash -lc \
+    'source /opt/ros/humble/setup.bash && rs-enumerate-devices -s'
+)"
+printf '%s\n' "${enumeration}"
+if ! grep -Fq "${sdk_serial}" <<<"${enumeration}"; then
+  printf 'librealsense did not enumerate SDK serial %s\n' "${sdk_serial}" >&2
+  exit 9
+fi
+if ! grep -Fq "${d405_sdk_serial}" <<<"${enumeration}"; then
+  printf 'librealsense did not enumerate D405 SDK serial %s\n' \
+    "${d405_sdk_serial}" >&2
+  exit 23
+fi
+
+# 前面的容器映射、权限和相机枚举检查通过后，
+# up 配置 CAN；check 只验证 CAN。
+ensure_arm_can_ready
+printf 'robot-dev ready: privileged=false user=%s d435i=%s d405=%s controller=%s lidar=%s mmwave=%s board_can=can0 arm_can=can_arm astra=libusb\n' \
+  "${verify_user}" "${d435i_devices[*]}" "${d405_devices[*]}" \
+  /dev/wheeltec_controller /dev/wheeltec_lidar /dev/wheeltec_mmwave_radar
