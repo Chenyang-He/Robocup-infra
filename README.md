@@ -1,3 +1,7 @@
+---
+last_reviewed_commit_title: "维护：保存开发镜像依赖更新并恢复整车设备挂载与缺项告警"
+---
+
 # Shared WheelTec robot development container
 
 The shared host layout is `/srv/dev-workspace`:
@@ -37,7 +41,92 @@ The container uses the host network and IPC namespaces and exposes the NVIDIA
 GPU through the NVIDIA runtime. It is not a security boundary: Docker-group
 members already have root-equivalent control of the host Docker daemon.
 
-## Two startup modes
+## 2026-09-26: available-device provisioning and warning policy
+
+`robot-dev-start up --mode robot` preserves the running image and unrelated runtime
+settings, restores the USB bus and stable alias mounts, and maps available,
+identity-checked serial/UVC/audio devices. Missing devices, inaccessible nodes and
+SDK enumeration failures print WARNING to stderr and append to
+`/srv/dev-workspace/cache/<verify-user>/device-preflight.log`; set
+`ROBOT_DEVICE_WARNING_LOG` to override. TTY warnings are yellow. A successful check
+means the check completed, not that every device is present or functional.
+
+```bash
+ROBOT_DEV_VERIFY_USER=zhongche ./robot-dev-start plan --mode robot
+ROBOT_DEV_VERIFY_USER=zhongche ./robot-dev-start check --mode robot
+ROBOT_DEV_VERIFY_USER=zhongche ./robot-dev-start up --mode robot
+```
+
+`plan` writes and validates `cache/<verify-user>/robot-dev-*.compose.json` without
+recreating the container. `up` recreates the shared container using that generated
+configuration; coordinate concurrent work. Never pass missing device paths to
+Docker. `compose.yaml` is now a template; use the entry script. Existing `dev`
+mode camera selection remains available and missing selected cameras warn/skip.
+Ambiguous camera identity and invalid explicit selectors remain errors.
+`robot-dev-start-robot` delegates to the same implementation. CAN status is
+read-only: no automatic interface enable/bitrate change. No ROS driver starts here.
+
+The former patrol-only profile is historical. The project patrol preflight accepts
+additional robot devices and warns for missing chassis/LiDAR; it no longer strips
+camera/audio mappings. The V7 image, environment, network/IPC, NVIDIA runtime and
+other container settings are retained. The following sections describe the older
+strict setup and its history; their requirement that all devices must be present
+and their automatic CAN setup no longer apply to the current entry scripts.
+
+## Current V7 image and checkpoint validation (2026-09-26)
+
+The running image is `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v7-visp-apt`,
+ID `sha256:fb883c4295dcb7063d18e9377158b17d6f81b7372f7a4617d3405be7b740656d`.
+V7 replaces the source-built `/usr/local` ViSP with
+`ros-humble-visp=3.7.0-8jammy.20260605.145254` under `/opt/ros/humble`.
+It retains the RealSense, Isaac ROS, Piper SDK and font dependencies. Its full
+2026-09-25 toolchain build also changed other Debian packages; V7 is not just a
+ViSP library overlay. RealSense package versions were unchanged from V6.
+
+To reproduce the current Dockerfile route, build the full toolchain, with the
+camera and Isaac ROS layers enabled:
+
+```bash
+docker build --network=host \
+  --build-arg RUNTIME_BASE=toolchain \
+  --build-arg INSTALL_REALSENSE=1 \
+  --build-arg INSTALL_ISAAC_ROS=1 \
+  -t nku/robot-dev:jp6.2-humble-isaac3.2-piper-v7-visp-apt .
+```
+
+Do not inherit a V5/V6 `RUNTIME_BASE` for this build: it bypasses the toolchain
+stage containing the apt ViSP migration and retains the old `/usr/local` install.
+This command describes the build route, not a guarantee of the same image ID:
+other apt dependencies resolve against available repositories.
+
+The 2026-09-26 device-policy update recreated the container and rebuilt the ROS
+workspace; it did not rebuild the image. Robot `up`/`plan` require an existing
+container to inspect and preserve its runtime settings. They retain its image,
+including when `ROBOT_DEV_IMAGE` names another tag; image migration remains a
+separate operation. Dev `up` still uses the Compose image selection described
+below.
+
+The verified robot configuration has four serial mappings, six D435i UVC nodes,
+two speaker nodes, `/dev/bus/usb` and `/dev/robot` mounts. D405 and the allowlisted
+microphone are absent, and `can_arm` is down; checks report warnings and complete.
+The `cameras=both` label describes the requested discovery set, not proof that
+both cameras are connected. D435i SDK enumeration succeeded. No ROS driver,
+patrol or CAN transmission was started for this validation.
+
+Validation: 35 infra unit tests passed; the application workspace bootstrap and
+103-package build passed; its full test run reported 843 tests, zero errors or
+failures and 66 skips. The patrol software preflight passed with the restored
+mappings. These checks cover software and enumeration, not hardware motion.
+Run infra's synthetic regression suite without attached hardware using:
+
+```bash
+python3 -B -m unittest -v test_robot_dev_modes.py test_robot_audio_devices.py test_robot_devices.py
+```
+
+## Historical two-mode setup (before 2026-09-26)
+
+The following records the former strict checks. Use the current policy and image
+notes above for operation; missing selected hardware now warns and is omitted.
 
 Use `robot-dev-start` for both modes. They operate on the **same shared
 `robot-dev` container**, not two parallel development environments. Coordinate
@@ -118,7 +207,7 @@ or have the administrator update the default image in `compose.common.yaml`.
 Plain `check` reports the running image and does not change it. Existing source,
 models and engine files stay on the shared workspace bind mount in either mode.
 
-## Image build and strict robot device setup
+## Historical image build and strict robot device setup
 
 ### Approved interchangeable RealSense cameras (2026-09-06)
 
@@ -267,3 +356,53 @@ not intended to be permanent.
 
 Other optional layers can be enabled at build time with `--build-arg
 INSTALL_GUI=1` or `INSTALL_SLAM=1` after the base image has been validated.
+
+## 2026-09-23: historical font dependency and minimal chassis/LiDAR profile
+
+The commands below record the V6 maintenance procedure. They are not the current
+V7 build or device provisioning procedure; use the V7 section and robot launcher
+above. The minimal Compose file remains available only for an explicit decision
+to switch back to the historical chassis/LiDAR-only profile.
+
+The shared image `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v6-fonts` adds
+`fonts-noto` and `fonts-noto-core` for the declared bringup dependency.
+The Dockerfile defaults to building the full `toolchain` stage. For this
+maintenance update, reuse the validated v5 image via `RUNTIME_BASE`; verify
+its resolved ID before building. This avoids unrelated toolchain package
+upgrades when earlier build layers are no longer cached.
+
+```bash
+docker image inspect nku/robot-dev:jp6.2-humble-isaac3.2-piper-v5 --format '{{.Id}}'
+# Expected: sha256:9786e9bbfe6e1b2984c388523b62dc545bf9b1471561b541969a7e39f0cc8a47
+docker build --network=host \
+  --build-arg RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v5 \
+  -t nku/robot-dev:jp6.2-humble-isaac3.2-piper-v6-fonts .
+```
+
+A clean full toolchain build instead uses the default `RUNTIME_BASE=toolchain`
+with `INSTALL_REALSENSE=1` and `INSTALL_ISAAC_ROS=1`, retaining other defaults.
+The package manifest in the image is refreshed after the font installation.
+
+`compose.waypoint-patrol.yaml` records the minimal profile previously supplied
+through an ephemeral Compose override. It maps only the stable chassis and
+LiDAR aliases, preserves host network/IPC and NVIDIA runtime, and starts only
+`sleep infinity`. It does not start a patrol, configure CAN, or map cameras.
+The existing `robot-dev-start` mode parser does **not** support this profile;
+use the explicit Compose file below after coordinating a shared-container restart.
+Both aliases must already refer to the correct, accessible character devices.
+
+```bash
+env -u CYCLONEDDS_URI \
+  ROBOT_DEV_IMAGE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v6-fonts \
+  docker compose --project-name infra -f compose.waypoint-patrol.yaml config --quiet
+env -u CYCLONEDDS_URI \
+  ROBOT_DEV_IMAGE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v6-fonts \
+  docker compose --project-name infra -f compose.waypoint-patrol.yaml up -d --force-recreate
+```
+
+No container-wide CycloneDDS NIC override is introduced in this profile.
+Consumers choose their DDS settings explicitly. The 2026-09-23 update compared
+device mappings, mounts, effective environment, privileges and runtime before/
+after recreation; all were preserved. Existing Debian package versions were
+unchanged. The repository's `dev.sh check` and full `bootstrap.sh` passed.
+For rollback, use the same Compose command with the retained v5 image tag.

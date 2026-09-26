@@ -97,10 +97,13 @@ class CameraSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(modes.PreflightError, "observed: none"):
             modes.resolve_camera("d435i")
 
-    def test_both_still_requires_both_models(self):
-        self.add_camera("d405", "255323072043")
-        with self.assertRaisesRegex(modes.PreflightError, "Required camera d435i"):
-            modes.resolve_devices("both")
+    def test_both_missing_model_warns_and_keeps_available_camera(self):
+        expected = self.add_camera("d405", "255323072043")
+        with patch.object(modes, "warning") as warn:
+            paths, serials = modes.resolve_devices("both")
+        self.assertEqual(paths, expected)
+        self.assertEqual(serials, ["260522271306"])
+        warn.assert_called_once()
 
     def test_unknown_serial_refused(self):
         self.add_camera("d435i", "999999999999")
@@ -161,20 +164,10 @@ class CameraSelectionTests(unittest.TestCase):
         with patch.object(modes, "resolve_camera", side_effect=AssertionError("unexpected probe")):
             self.assertEqual(modes.resolve_devices("none"), ([], []))
 
-    def test_robot_wrapper_passes_exact_selected_identities(self):
-        self.add_camera("d435i", "261143060065")
-        self.add_camera("d405", "255323074186", offset=6)
-        with patch.object(modes, "run") as run:
+    def test_robot_wrapper_uses_shared_warning_policy(self):
+        with patch("robot_devices.robot_mode") as robot:
             modes.main(["up", "--mode", "robot"])
-            args = run.call_args.args[0]
-            env = run.call_args.kwargs["env"]
-            self.assertEqual(args[0], "bash")
-            self.assertTrue(args[1].endswith("robot-dev-start-robot"))
-            self.assertEqual(args[2], "up")
-            self.assertEqual(env["D435I_UDEV_SERIAL"], "261143060065")
-            self.assertEqual(env["D435I_SDK_SERIAL"], "261722075334")
-            self.assertEqual(env["D405_UDEV_SERIAL"], "255323074186")
-            self.assertEqual(env["D405_SDK_SERIAL"], "260522274183")
+        self.assertEqual(robot.call_args.args[:2], ("up", "tester"))
 
     def test_dev_up_maps_selected_nodes_only(self):
         expected = self.add_camera("d435i", "261143060065")
@@ -188,16 +181,21 @@ class CameraSelectionTests(unittest.TestCase):
             self.assertNotIn("privileged", service)
             check.assert_called_once_with("d435i", expected, ["261722075334"], "tester")
 
-    def test_missing_or_ambiguous_camera_never_recreates(self):
-        for connected in (False, True):
-            with self.subTest(connected=connected):
-                if connected:
-                    self.add_camera("d435i", "261443062945")
-                    self.add_camera("d435i", "261143060065", offset=6)
-                with patch.object(modes, "run") as run:
-                    with self.assertRaises(modes.PreflightError):
-                        modes.main(["up", "--mode", "dev", "--camera", "d435i"])
-                    run.assert_not_called()
+    def test_missing_camera_warns_but_dev_still_starts(self):
+        with patch.object(modes, "run") as run, patch.object(modes, "check_dev"), \
+                patch.object(modes, "warning") as warn:
+            modes.main(["up", "--mode", "dev", "--camera", "d435i"])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(json.loads(run.call_args.kwargs["input_text"])["services"]["robot-dev"]["devices"], [])
+        warn.assert_called_once()
+
+    def test_ambiguous_camera_never_recreates(self):
+        self.add_camera("d435i", "261443062945")
+        self.add_camera("d435i", "261143060065", offset=6)
+        with patch.object(modes, "run") as run:
+            with self.assertRaises(modes.PreflightError):
+                modes.main(["up", "--mode", "dev", "--camera", "d435i"])
+        run.assert_not_called()
 
     def test_check_selection_mismatch_never_probes_or_recreates(self):
         info = {"Config": {"Labels": {modes.MODE_LABEL: "dev", modes.CAMERA_LABEL: "none"}}}

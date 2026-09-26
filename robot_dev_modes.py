@@ -10,6 +10,8 @@ import stat
 import subprocess
 import sys
 
+from device_warnings import warning
+
 INFRA = Path(__file__).resolve().parent
 CONTAINER = "robot-dev"
 PROJECT = "infra"
@@ -29,6 +31,10 @@ class PreflightError(RuntimeError):
     pass
 
 
+class DeviceUnavailable(PreflightError):
+    """An absent/inaccessible device may be omitted without stopping startup."""
+
+
 def run(args, *, input_text=None, capture=True, env=None):
     result = subprocess.run(args, input=input_text, text=True,
                             stdout=subprocess.PIPE if capture else None,
@@ -42,10 +48,10 @@ def run(args, *, input_text=None, capture=True, env=None):
 
 def parser():
     value = argparse.ArgumentParser(description=__doc__, epilog=(
-        "up defaults to robot (legacy strict checks). check detects the stored "
+        "up defaults to robot (available devices, warnings for missing hardware). check detects the stored "
         "container mode/cameras; unlabeled old containers are treated as robot. "
         "Both modes replace the SAME shared container: coordinate with users first."))
-    value.add_argument("action", choices=("up", "check", "down"), nargs="?", default="up")
+    value.add_argument("action", choices=("up", "check", "down", "plan"), nargs="?", default="up")
     value.add_argument("--mode", choices=("dev", "robot"))
     value.add_argument("--camera", choices=CAMERAS,
                        help="dev only; up defaults to none, check uses container label")
@@ -73,9 +79,10 @@ def stored_selection(info):
     mode = labels.get(MODE_LABEL, "robot")
     camera = labels.get(CAMERA_LABEL, "both" if mode == "robot" else "")
     if mode not in ("robot", "dev") or camera not in CAMERAS:
-        raise PreflightError("Unknown/incomplete mode labels; recreate through robot-dev-start.")
+        warning("Unknown/incomplete mode labels; treating existing container as robot.")
+        return "robot", "both"
     if mode == "robot" and camera != "both":
-        raise PreflightError("Robot mode must retain both RealSense cameras.")
+        warning("Robot mode does not declare both RealSense cameras.")
     return mode, camera
 
 
@@ -103,7 +110,7 @@ def accessible_device(path):
     except OSError:
         valid = False
     if not valid or not os.access(path, os.R_OK | os.W_OK):
-        raise PreflightError(f"Device is missing or not a readable/writable character device: {path}")
+        raise DeviceUnavailable(f"Device is missing or not a readable/writable character device: {path}")
 
 
 def resolve_camera(name):
@@ -115,7 +122,11 @@ def resolve_camera(name):
         ("usb", "/dev/bus/usb/[0-9][0-9][0-9]/[0-9][0-9][0-9]"),
     ):
         for path in glob.glob(pattern):
-            value = properties(path)
+            try:
+                value = properties(path)
+            except PreflightError as error:
+                warning(f'Device query unavailable for {path}: {error}; skipping.')
+                continue
             if (value.get("ID_VENDOR_ID"), value.get("ID_MODEL_ID")) != ("8086", product):
                 continue
             serial = value.get("ID_SERIAL_SHORT", "<missing>")
@@ -126,7 +137,7 @@ def resolve_camera(name):
     # silently fall back from a broken camera to another physical camera.
     present = [serial for serial, nodes in found.items() if nodes["video"] or nodes["usb"]]
     if not present:
-        raise PreflightError(f"Required camera {name}: no selected allowlisted camera is connected; "
+        raise DeviceUnavailable(f"Required camera {name}: no selected allowlisted camera is connected; "
                              f"allowed: {', '.join(identities)}; "
                              f"observed: {', '.join(sorted(observed)) or 'none'}")
     if len(present) != 1:
@@ -141,7 +152,7 @@ def resolve_camera(name):
     video, usb = found[serial]["video"], found[serial]["usb"]
     video.sort(key=lambda path: int(Path(path).name[5:]))
     if len(video) != 6 or len(usb) != 1:
-        raise PreflightError(f"Required camera {name} (USB serial {serial}): expected 6 UVC "
+        raise DeviceUnavailable(f"Required camera {name} (USB serial {serial}): expected 6 UVC "
                              f"and 1 USB nodes, found {len(video)} and {len(usb)}. "
                              "Connect the selected camera or explicitly choose --camera none.")
     paths = video + usb
@@ -151,23 +162,15 @@ def resolve_camera(name):
     return paths, sdk_serial
 
 
-def robot_camera_environment():
-    """Pass exact selected identities to the unchanged full-robot safety checks."""
-    environment = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT)
-    for name in ("d435i", "d405"):
-        _, sdk_serial = resolve_camera(name)
-        identities = CAMERA_IDENTITIES[name][1]
-        serial = next(usb for usb, sdk in identities.items() if sdk == sdk_serial)
-        environment[f"{name.upper()}_UDEV_SERIAL"] = serial
-        environment[f"{name.upper()}_SDK_SERIAL"] = sdk_serial
-    return environment
-
-
 def resolve_devices(camera):
     selected = ("d435i", "d405") if camera == "both" else (() if camera == "none" else (camera,))
     paths, sdk_serials = [], []
     for name in selected:
-        found, sdk_serial = resolve_camera(name)
+        try:
+            found, sdk_serial = resolve_camera(name)
+        except DeviceUnavailable as error:
+            warning(str(error) + "; skipping this camera, continuing.")
+            continue
         paths.extend(found)
         sdk_serials.append(sdk_serial)
     if len(paths) != len(set(paths)):
@@ -199,7 +202,7 @@ def validate_dev_container(info, camera, devices):
     mapped = [(item["PathOnHost"], item["PathInContainer"], item["CgroupPermissions"])
               for item in host.get("Devices") or []]
     if sorted(mapped) != sorted((path, path, "rwm") for path in devices):
-        raise PreflightError("Camera device mappings are stale or include unselected devices; recreate.")
+        warning("Camera device mappings differ from available selected devices; recreate to refresh.")
     if host.get("DeviceCgroupRules"):
         raise PreflightError("Dev mode must not grant broad device cgroup rules.")
     mounts = info.get("Mounts", [])
@@ -218,24 +221,10 @@ def check_dev(camera, devices, sdk_serials, user):
     run(prefix + ["bash", "-lc", "set -e; source /opt/ros/humble/setup.bash; "
                   "test \"$ROS_DISTRO\" = humble; test \"$(uname -m)\" = aarch64; "
                   "printf 'arch=%s ros=%s\\n' \"$(uname -m)\" \"$ROS_DISTRO\""], capture=False)
-    if devices:
-        expected = []
-        for path in devices:
-            device = os.stat(path).st_rdev
-            expected.append(f"{path} {os.major(device):x}:{os.minor(device):x}")
-        actual = run(prefix + ["bash", "-c",
-            'set -e; for path do test -c "$path"; test -r "$path"; test -w "$path"; '
-            'stat -c "%n %t:%T" "$path"; done', "bash", *devices])
-        if sorted(actual.splitlines()) != sorted(expected):
-            raise PreflightError("Camera device numbers changed; recreate after reconnecting.")
-        enumeration = run(prefix + ["bash", "-lc",
-            "source /opt/ros/humble/setup.bash && rs-enumerate-devices -s"])
-        print(enumeration, end="")
-        for serial in sdk_serials:
-            if serial not in enumeration.split():
-                raise PreflightError(f"librealsense did not enumerate selected SDK serial {serial}.")
-    print(f"robot-dev ready: mode=dev cameras={camera} user={user} image={info['Config']['Image']}")
-    print("Development check only; NOT full robot hardware acceptance. Host network/IPC remain shared.")
+    from robot_devices import check_mappings
+    check_mappings(info, [(path, path) for path in devices], user, sdk_serials, sys.modules[__name__])
+    print(f"robot-dev running: mode=dev cameras={camera} user={user} image={info['Config']['Image']}")
+    print("Missing-device warnings do not certify hardware readiness.")
 
 
 def main(argv=None):
@@ -256,10 +245,11 @@ def main(argv=None):
     if mode == "robot":
         if args.camera is not None:
             raise PreflightError("--camera is dev-only; robot mode requires both cameras and all robot devices.")
-        environment = robot_camera_environment()
-        run(["bash", str(INFRA / "robot-dev-start-robot"), args.action],
-            capture=False, env=environment)
+        from robot_devices import robot_mode
+        robot_mode(args.action, verify_user(), sys.modules[__name__])
         return
+    if args.action == "plan":
+        raise PreflightError("plan currently supports --mode robot only.")
     camera = args.camera or actual_camera or "none"
     if actual_camera and camera != actual_camera:
         raise PreflightError("Requested camera selection differs from running container; recreate explicitly.")

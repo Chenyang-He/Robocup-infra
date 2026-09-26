@@ -1,0 +1,19 @@
+# Minimal chassis/LiDAR device provisioning; no ROS startup or CAN configuration.
+services:
+  robot-dev:
+    extends:
+      file: compose.common.yaml
+      service: robot-dev
+    image: ${ROBOT_DEV_IMAGE:?Select the validated robot-dev image explicitly}
+    labels:
+      org.nankai.robot-dev.mode: waypoint-patrol
+      org.nankai.robot-dev.profile: waypoint-patrol
+      org.nankai.robot-dev.cameras: none
+    environment:
+      # Preserve process-level DDS configuration of the previous container.
+      CYCLONEDDS_URI: null
+    security_opt:
+      - label=disable
+    devices:
+      - /dev/wheeltec_controller:/dev/wheeltec_controller
+      - /dev/wheeltec_lidar:/dev/wheeltec_lidar

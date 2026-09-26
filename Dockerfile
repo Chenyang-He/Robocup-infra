@@ -1,5 +1,9 @@
 ARG BASE_IMAGE=nvcr.io/nvidia/l4t-jetpack:r36.4.0@sha256:34ccf0f3b63c6da9eee45f2e79de9bf7fdf3beda9abfd72bbf285ae9d40bb673
-FROM ${BASE_IMAGE}
+# Default: rebuild the full toolchain. Maintenance can use an explicitly
+# selected, previously validated image reference for the runtime dependency layer.
+# Record and verify its resolved image ID before switching the shared container.
+ARG RUNTIME_BASE=toolchain
+FROM ${BASE_IMAGE} AS toolchain
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TZ=Asia/Shanghai
@@ -173,8 +177,7 @@ RUN set -eux; \
 
 # PiperX + ViSP 开发依赖
 ARG PYAGXARM_COMMIT=a13cd89fe17347dcced1f8c1d26ab2ed0c8a0d1b
-ARG VISP_COMMIT=7ba10de1217603b0593f6aa8346fdbad738c7c4c
-ARG PIPER_BUILD_JOBS=2
+ARG VISP_DEB_VERSION=3.7.0-8jammy.20260605.145254
 
 # MoveIt Servo 是待评估的速度适配路线；需要时使用：
 # --build-arg INSTALL_PIPER_MOVEIT=1
@@ -229,35 +232,18 @@ RUN set -eux; \
     python3 -c \
       'import pyAgxArm, can; from importlib.metadata import version; print("pyAgxArm:", version("pyAgxArm")); print("python-can:", version("python-can"))'
 
-# 3. ViSP C++ 开发库
-# 安装到 /usr/local，避免被 /srv/dev-workspace 的运行时挂载覆盖。
+# 3. ViSP C++ 开发库：与 Humble rosdep 的 visp 键使用同一个 apt 包。
+# 必须从 toolchain 完整构建，不能继承含 /usr/local ViSP 的旧 runtime 镜像。
 RUN set -eux; \
-    git clone https://github.com/lagadic/visp.git \
-      /opt/piper/sources/visp; \
-    git -C /opt/piper/sources/visp checkout --detach \
-      "${VISP_COMMIT}"; \
-    test "$(git -C /opt/piper/sources/visp rev-parse HEAD)" \
-      = "${VISP_COMMIT}"; \
-    cmake \
-      -S /opt/piper/sources/visp \
-      -B /tmp/piper-visp-build \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=/usr/local \
-      -DBUILD_SHARED_LIBS=ON \
-      -DBUILD_TESTS=OFF \
-      -DBUILD_EXAMPLES=OFF \
-      -DBUILD_DEMOS=OFF \
-      -DBUILD_TUTORIALS=OFF \
-      -DBUILD_APPS=OFF \
-      -DBUILD_PYTHON_BINDINGS=OFF \
-      -DUSE_PCL=OFF \
-      -DUSE_REALSENSE2=OFF; \
-    cmake --build /tmp/piper-visp-build \
-      --parallel "${PIPER_BUILD_JOBS}"; \
-    cmake --install /tmp/piper-visp-build; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      "ros-${ROS_DISTRO}-visp=${VISP_DEB_VERSION}"; \
+    test "$(dpkg-query -W -f='${Version}' "ros-${ROS_DISTRO}-visp")" \
+      = "${VISP_DEB_VERSION}"; \
+    test ! -e /usr/local/lib/cmake/visp/VISPConfig.cmake; \
+    test ! -d /usr/local/include/visp3; \
     ldconfig; \
-    test "$(pkg-config --modversion visp)" = "3.7.0"; \
-    rm -rf /tmp/piper-visp-build
+    rm -rf /var/lib/apt/lists/*
 
 # 4. 保存镜像实际安装版本，便于后续复核
 RUN set -eux; \
@@ -265,6 +251,14 @@ RUN set -eux; \
     dpkg-query -W > /opt/piper/install-manifest/debian-packages.tsv; \
     python3 -m pip freeze \
       > /opt/piper/install-manifest/python-packages.txt; \
-    printf 'pyAgxArm=%s\nViSP=%s\n' \
-      "${PYAGXARM_COMMIT}" "${VISP_COMMIT}" \
+    printf 'pyAgxArm=%s\n' \
+      "${PYAGXARM_COMMIT}" \
       > /opt/piper/install-manifest/source-commits.txt
+
+# Bringup declares fonts-noto for map/waypoint labels. Keep the dependency in
+# the shared image, including headless builds that run Qt offscreen tests.
+FROM ${RUNTIME_BASE} AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fonts-noto \
+ && dpkg-query -W > /opt/piper/install-manifest/debian-packages.tsv \
+ && rm -rf /var/lib/apt/lists/*
