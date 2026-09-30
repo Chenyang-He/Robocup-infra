@@ -21,9 +21,6 @@ services:
       TZ: Asia/Shanghai
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: all
-      # Pin CycloneDDS to the Wi-Fi NIC; auto-selection picks tailscale0,
-      # which has no multicast support and hides ROS discovery from the LAN.
-      CYCLONEDDS_URI: '<CycloneDDS xmlns="https://cdds.io/config"><Domain Id="any"><General><Interfaces><NetworkInterface name="wlP1p1s0"/></Interfaces><AllowMulticast>true</AllowMulticast></General></Domain></CycloneDDS>'
     stdin_open: true
     tty: true
     logging:

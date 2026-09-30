@@ -9,7 +9,6 @@ services:
       org.nankai.robot-dev.mode: waypoint-patrol
       org.nankai.robot-dev.profile: waypoint-patrol
       org.nankai.robot-dev.cameras: none
-    # CYCLONEDDS_URI is inherited from compose.common.yaml (pinned to wlP1p1s0).
     security_opt:
       - label=disable
     devices:
