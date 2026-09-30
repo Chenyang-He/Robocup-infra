@@ -4,6 +4,8 @@ ARG BASE_IMAGE=nvcr.io/nvidia/l4t-jetpack:r36.4.0@sha256:34ccf0f3b63c6da9eee45f2
 # Record and verify its resolved image ID before switching the shared container.
 ARG RUNTIME_BASE=toolchain
 ARG SERVO_RUNTIME_BASE=runtime
+ARG PINOCCHIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference@sha256:ba7d6b48e163c94b8041305defe450003f3546e7538abb96bdc3888ff8529f40
+ARG PINOCCHIO_DEB_VERSION=4.0.0-2jammy.20260607.124225
 FROM ${BASE_IMAGE} AS toolchain
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -288,6 +290,22 @@ RUN chmod -R a+rX /opt/nankai/moveit_servo && \
     chmod 644 /etc/profile.d/zz-nankai-servo.sh && \
     printf '\n%s\n' '[ -r /etc/profile.d/zz-nankai-servo.sh ] && . /etc/profile.d/zz-nankai-servo.sh' >> /etc/bash.bashrc
 LABEL org.nankai.robot-dev.servo="nankai-servo-reference-20260929-v1"
+
+# Optional Pinocchio image based on the reviewed V9 Servo image. Install the
+# ROS binary package without upgrading or removing the validated base packages.
+FROM ${PINOCCHIO_RUNTIME_BASE} AS pinocchio-runtime
+ARG ROS_DISTRO=humble
+ARG PINOCCHIO_DEB_VERSION=4.0.0-2jammy.20260607.124225
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends --no-upgrade --no-remove \
+      ros-${ROS_DISTRO}-pinocchio=${PINOCCHIO_DEB_VERSION}; \
+    mkdir -p /opt/piper/install-manifest; \
+    dpkg-query -W > /opt/piper/install-manifest/debian-packages.tsv; \
+    printf 'PINOCCHIO_DEB_VERSION=%s\n' "${PINOCCHIO_DEB_VERSION}" \
+      >> /opt/piper/install-manifest/build-options.txt; \
+    rm -rf /var/lib/apt/lists/*
+LABEL org.nankai.robot-dev.pinocchio="${PINOCCHIO_DEB_VERSION}"
 
 # Preserve the existing empty-context/default build; select --target
 # servo-reference explicitly through the project's checked build helper.

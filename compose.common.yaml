@@ -1,7 +1,7 @@
 services:
   robot-dev:
-    # Current shared image with the reviewed Servo reference layer.
-    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference}
+    # Current shared image with Servo reference and Pinocchio dependencies.
+    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio}
     container_name: robot-dev
     restart: "no"
     init: true
