@@ -3,6 +3,7 @@ ARG BASE_IMAGE=nvcr.io/nvidia/l4t-jetpack:r36.4.0@sha256:34ccf0f3b63c6da9eee45f2
 # selected, previously validated image reference for the runtime dependency layer.
 # Record and verify its resolved image ID before switching the shared container.
 ARG RUNTIME_BASE=toolchain
+ARG SERVO_RUNTIME_BASE=runtime
 FROM ${BASE_IMAGE} AS toolchain
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -179,10 +180,6 @@ RUN set -eux; \
 ARG PYAGXARM_COMMIT=a13cd89fe17347dcced1f8c1d26ab2ed0c8a0d1b
 ARG VISP_DEB_VERSION=3.7.0-8jammy.20260605.145254
 
-# MoveIt Servo 是待评估的速度适配路线；需要时使用：
-# --build-arg INSTALL_PIPER_MOVEIT=1
-ARG INSTALL_PIPER_MOVEIT=0
-
 # 1. 系统和 ROS 依赖
 RUN set -eux; \
     apt-get update; \
@@ -206,11 +203,6 @@ RUN set -eux; \
       ros-${ROS_DISTRO}-topic-tools \
       ros-${ROS_DISTRO}-rosidl-default-generators \
       ros-${ROS_DISTRO}-rosidl-default-runtime; \
-    if [ "${INSTALL_PIPER_MOVEIT}" = "1" ]; then \
-      apt-get install -y --no-install-recommends \
-        ros-${ROS_DISTRO}-moveit \
-        ros-${ROS_DISTRO}-moveit-servo; \
-    fi; \
     rm -rf /var/lib/apt/lists/*
 
 # 2. PiperX Python SDK
@@ -255,10 +247,48 @@ RUN set -eux; \
       "${PYAGXARM_COMMIT}" \
       > /opt/piper/install-manifest/source-commits.txt
 
-# Bringup declares fonts-noto for map/waypoint labels. Keep the dependency in
-# the shared image, including headless builds that run Qt offscreen tests.
+# Install shared workspace dependencies in the final stage so they are applied
+# both to a full toolchain build and to maintenance based on a validated image.
 FROM ${RUNTIME_BASE} AS runtime
-RUN apt-get update \
- && apt-get install -y --no-install-recommends fonts-noto \
- && dpkg-query -W > /opt/piper/install-manifest/debian-packages.tsv \
- && rm -rf /var/lib/apt/lists/*
+ARG ROS_DISTRO=humble
+ARG INSTALL_PIPER_MOVEIT=1
+LABEL org.nankai.robot-dev.moveit="${INSTALL_PIPER_MOVEIT}"
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends --no-remove \
+      fonts-noto python3-can; \
+    if [ "${INSTALL_PIPER_MOVEIT}" = "1" ]; then \
+      apt-get install -y --no-install-recommends --no-remove \
+        ros-${ROS_DISTRO}-moveit \
+        ros-${ROS_DISTRO}-moveit-msgs \
+        ros-${ROS_DISTRO}-moveit-servo \
+        ros-${ROS_DISTRO}-joint-state-publisher-gui; \
+    elif [ "${INSTALL_PIPER_MOVEIT}" != "0" ]; then \
+      echo "INSTALL_PIPER_MOVEIT must be 0 or 1" >&2; exit 2; \
+    fi; \
+    mkdir -p /opt/piper/install-manifest; \
+    dpkg-query -W > /opt/piper/install-manifest/debian-packages.tsv; \
+    python3 -m pip freeze > /opt/piper/install-manifest/python-packages.txt; \
+    printf 'INSTALL_PIPER_MOVEIT=%s\n' "${INSTALL_PIPER_MOVEIT}" \
+      > /opt/piper/install-manifest/build-options.txt; \
+    rm -rf /var/lib/apt/lists/*
+
+# Optional, reproducible Servo image. The project build_image.py supplies only
+# pinned source/patch inputs and selects the reviewed V8 base. No apt mutation.
+FROM ${SERVO_RUNTIME_BASE} AS servo-reference-build
+COPY servo-reference/ /opt/servo-input/
+RUN cd /opt/servo-input && sha256sum -c build-inputs.sha256 && bash image/build.sh
+RUN python3 -c 'import json, pathlib, tarfile; root=pathlib.Path("/opt/servo-input"); m=json.loads((root/"image/manifest.json").read_text()); t=tarfile.open(root/"upstream.tar.gz"); pathlib.Path("/opt/nankai/moveit_servo/provenance/LICENSE.moveit2.txt").write_bytes(t.extractfile("moveit2-"+m["upstream_commit"]+"/LICENSE.txt").read())'
+
+FROM ${SERVO_RUNTIME_BASE} AS servo-reference
+COPY --from=servo-reference-build /opt/nankai/moveit_servo /opt/nankai/moveit_servo
+COPY servo-reference/image/servo-env.bash /etc/profile.d/zz-nankai-servo.sh
+# robot-dev-enter uses a login shell; interactive non-login shells use bashrc.
+RUN chmod -R a+rX /opt/nankai/moveit_servo && \
+    chmod 644 /etc/profile.d/zz-nankai-servo.sh && \
+    printf '\n%s\n' '[ -r /etc/profile.d/zz-nankai-servo.sh ] && . /etc/profile.d/zz-nankai-servo.sh' >> /etc/bash.bashrc
+LABEL org.nankai.robot-dev.servo="nankai-servo-reference-20260929-v1"
+
+# Preserve the existing empty-context/default build; select --target
+# servo-reference explicitly through the project's checked build helper.
+FROM runtime AS default-runtime

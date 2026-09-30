@@ -26,9 +26,11 @@ RealSense 驱动继续使用 SDK serial；固定 USB 名称不能替代 SDK 设�
 
 启用阶段需管理员加载新规则并触发 tty/usb/video4linux/sound 的 add 事件，
 先核验稳定名称和 devteam 权限，再通过 robot-dev-start 重建 robot 模式。
-重建时应显式保留当前镜像 nku/robot-dev:jp6.2-humble-isaac3.2-piper-v5，
-否则 compose.common.yaml 的缺省镜像是 v3。
-现有 robot-dev-start-robot up 还会启用 1 Mbps CAN；本次未执行该操作。
+以上是 2026-09-09 的历史记录。当时运行镜像为
+`nku/robot-dev:jp6.2-humble-isaac3.2-piper-v5`，Compose 默认镜像为 v3；这两项
+均已过时。当前 Compose 默认镜像为
+`nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference`，但 robot 模式
+会保留现有容器镜像。当前 `robot-dev-start` 不会自动配置或启用 CAN。
 Docker devices 是创建时快照，热插拔后仍需重新预检、重建。
 
 本次修正三路串口规则对 ttyCH343USB* 的限制，以兼容当前 cdc_acm/ttyACM*。

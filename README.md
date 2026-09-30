@@ -16,9 +16,9 @@ The shared host layout is `/srv/dev-workspace`:
 
 The image contains the common compiler, Python, RHash, ROS 2 Humble, Nav2, PCL,
 OpenCV and debugging toolchain. Source code and Git repositories stay on the
-host bind mount. The v3 image enables the RealSense ROS packages; it deliberately
-does not include the full GUI/RViz desktop, the optional Cartographer/RTAB-Map
-layers, PyTorch/Ultralytics, Conda, the vendor source trees or the full Autoware
+host bind mount. The current image includes RealSense, Isaac ROS, MoveIt and its
+RViz dependencies. It does not include the optional Cartographer/RTAB-Map layers,
+PyTorch/Ultralytics, Conda, the vendor source trees or the full Autoware
 dependency closure. `slam_toolbox` is present because Nav2 bringup pulls it as
 a transitive dependency.
 
@@ -40,6 +40,54 @@ strategy.
 The container uses the host network and IPC namespaces and exposes the NVIDIA
 GPU through the NVIDIA runtime. It is not a security boundary: Docker-group
 members already have root-equivalent control of the host Docker daemon.
+
+## Current V9 image: Servo reference layer (2026-09-29)
+
+The current image tag is
+`nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference` (local image ID
+begins `ba7d6b48e163`). V9 uses the reviewed V8 MoveIt runtime as its base and
+adds a pinned MoveIt Servo reference build under `/opt/nankai/moveit_servo`.
+This reference layer does not replace the vendor Piper driver or start robot
+nodes. Its pinned inputs and build helper live in the project repository at
+`src/third_party/moveit_servo_reference/image/`.
+
+Reproduce V9 from the project repository with its checked helper:
+
+```bash
+python3 src/third_party/moveit_servo_reference/image/build_image.py \
+  --dockerfile /srv/dev-workspace/infra/Dockerfile \
+  --context /srv/dev-workspace/cache/$USER/servo-reference-context \
+  --tag nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference
+```
+
+The helper creates the dedicated context directory and rejects unrelated files
+there, so do not use the infra repository itself as the build context.
+
+V8 is the shared MoveIt dependency layer. It adds `ros-humble-moveit`,
+`ros-humble-moveit-msgs`, `ros-humble-moveit-servo`,
+`ros-humble-joint-state-publisher-gui`, `fonts-noto`, and `python3-can` to the
+validated V7 ViSP/RealSense/Isaac ROS image. Debian and Python package
+inventories and build options are recorded at `/opt/piper/install-manifest/`.
+The V8 validation and V7 recovery details below are historical records.
+
+`compose.common.yaml` defaults to V9. A new dev-mode container uses that
+default. Robot mode preserves an existing container's image, so upgrading it
+requires generating a robot `plan`, changing only `services.robot-dev.image`,
+validating the generated Compose configuration, then applying it with
+`docker compose --project-name infra -f <generated-config> up -d --force-recreate robot-dev`.
+Keep the prior image and configuration for recovery. Recreation ends existing
+container processes; application nodes must be restarted by their users.
+
+The first container must be created on the host before `robot-dev-enter` can
+work. If no `robot-dev` container exists, use `./robot-dev-start up --mode dev`
+to create the shared container without robot devices. Coordinate first because
+this command recreates the one shared container. To move to robot mode, use the
+robot `plan` and `up` flow above; robot mode expects an existing container so it
+can preserve its runtime settings.
+
+The V9 tag in `docker images` does not by itself identify which container uses
+it or whether that container is running. Use `docker ps -a` and inspect
+`robot-dev` before describing deployment state.
 
 ## 2026-09-26: available-device provisioning and warning policy
 
@@ -68,14 +116,14 @@ read-only: no automatic interface enable/bitrate change. No ROS driver starts he
 
 The former patrol-only profile is historical. The project patrol preflight accepts
 additional robot devices and warns for missing chassis/LiDAR; it no longer strips
-camera/audio mappings. The V7 image, environment, network/IPC, NVIDIA runtime and
+camera/audio mappings. The selected image, environment, network/IPC, NVIDIA runtime and
 other container settings are retained. The following sections describe the older
 strict setup and its history; their requirement that all devices must be present
 and their automatic CAN setup no longer apply to the current entry scripts.
 
-## Current V7 image and checkpoint validation (2026-09-26)
+## Historical V7 image and checkpoint validation (2026-09-26)
 
-The running image is `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v7-visp-apt`,
+The previous image was `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v7-visp-apt`,
 ID `sha256:fb883c4295dcb7063d18e9377158b17d6f81b7372f7a4617d3405be7b740656d`.
 V7 replaces the source-built `/usr/local` ViSP with
 `ros-humble-visp=3.7.0-8jammy.20260605.145254` under `/opt/ros/humble`.
@@ -83,8 +131,8 @@ It retains the RealSense, Isaac ROS, Piper SDK and font dependencies. Its full
 2026-09-25 toolchain build also changed other Debian packages; V7 is not just a
 ViSP library overlay. RealSense package versions were unchanged from V6.
 
-To reproduce the current Dockerfile route, build the full toolchain, with the
-camera and Isaac ROS layers enabled:
+The historical V7 build used the then-current Dockerfile with the camera and
+Isaac ROS layers enabled (the current Dockerfile additionally defaults to MoveIt):
 
 ```bash
 docker build --network=host \
@@ -144,7 +192,7 @@ ROBOT_DEV_VERIFY_USER=shifengyuan ./robot-dev-start up --mode dev --camera d435i
 ROBOT_DEV_VERIFY_USER=shifengyuan ./robot-dev-start up --mode dev --camera d405
 ROBOT_DEV_VERIFY_USER=shifengyuan ./robot-dev-start up --mode dev --camera both
 
-# Full robot integration: retain all existing identity and CAN safety checks.
+# Historical command example: robot-mode behavior now follows the policy above.
 ROBOT_DEV_VERIFY_USER=shifengyuan ./robot-dev-start up --mode robot
 
 # Detect the current container's mode and camera selection; does not recreate it.
@@ -190,11 +238,13 @@ Configuration layout:
 - `compose.yaml`: strict robot device profile (the default Compose file).
 - `compose.dev.yaml`: no-device dev profile; selected camera mappings are supplied
   as an in-memory JSON override by `robot_dev_modes.py`.
-- `robot-dev-start-robot`: preserved original strict preflight implementation.
+- `robot-dev-start-robot`: compatibility wrapper that delegates to
+  `robot_dev_modes.py`.
 
-The default image remains `nku/robot-dev:jp6.2-humble-v3`; installing the two-mode
-scripts does not select v4 or recreate a container. To use the already validated
-Isaac ROS v4 image at a separately coordinated recreation:
+At the time this historical setup was written, the default image was
+`nku/robot-dev:jp6.2-humble-v3`; that is no longer current. The current default
+is V9 as documented above. The v4 example below is retained as a historical
+image-selection example and is not the current setup:
 
 ```bash
 sudo env ROBOT_DEV_VERIFY_USER=shifengyuan \
@@ -202,10 +252,11 @@ sudo env ROBOT_DEV_VERIFY_USER=shifengyuan \
   ./robot-dev-start up --mode dev
 ```
 
-Set `ROBOT_DEV_IMAGE` on **every** subsequent `up` when overriding the default,
-or have the administrator update the default image in `compose.common.yaml`.
-Plain `check` reports the running image and does not change it. Existing source,
-models and engine files stay on the shared workspace bind mount in either mode.
+Historical note: the old command selected v4 by overriding `ROBOT_DEV_IMAGE`.
+Current image selection defaults to V9 in `compose.common.yaml`, while robot
+mode preserves the image of the existing container. Plain `check` reports the
+running image and does not change it. Existing source, models and engine files
+stay on the shared workspace bind mount in either mode.
 
 ## Historical image build and strict robot device setup
 
@@ -239,9 +290,10 @@ camera devices before checking normal-user access.
 This is **startup-time selection, not hot swapping**. `--camera both` still
 requires one D435i AND one D405. Replugging/replacing a unit requires a coordinated
 `up` and another check; `check` alone never recreates the shared container.
-No camera stream or robot actuator is started by selection. The full-robot
-controller, LiDAR, radar and CAN checks remain in `robot-dev-start-robot` unchanged;
-use the wrapper, not that internal script directly.
+No camera stream or robot actuator is started by selection. Controller, LiDAR,
+radar and CAN checks in this section describe the former strict preflight
+behavior. The current wrapper delegates to `robot_dev_modes.py`; use the current
+policy documented above.
 
 Pure synthetic regression tests (no Docker, camera, ROS or sudo required):
 

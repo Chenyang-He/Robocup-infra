@@ -1,7 +1,7 @@
 services:
   robot-dev:
-    # Keep the existing default image; selecting v4 is a separate operation.
-    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-v3}
+    # Current shared image with the reviewed Servo reference layer.
+    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference}
     container_name: robot-dev
     restart: "no"
     init: true
