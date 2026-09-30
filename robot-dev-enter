@@ -36,9 +36,15 @@ for proxy_env_name in "${proxy_env_names[@]}"; do
   fi
 done
 
-exec_args+=(robot-dev)
 if (($#)); then
+  exec_args+=(robot-dev)
   exec "${exec_args[@]}" bash -lc "$*"
 else
+  # Keep stdin open for the shell; allocate a TTY only from a terminal.
+  exec_args+=(-i)
+  if [[ -t 0 && -t 1 ]]; then
+    exec_args+=(-t)
+  fi
+  exec_args+=(robot-dev)
   exec "${exec_args[@]}" bash -l
 fi

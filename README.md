@@ -99,6 +99,16 @@ container and must be coordinated because it replaces the same container used
 by all developers. To configure robot devices, use the robot `plan` and `up`
 commands below.
 
+The entry shell keeps stdin open and allocates a TTY when run from a terminal.
+Use `exit` to return to the host. To confirm that you are inside the container,
+run `test -f /.dockerenv && echo "inside robot-dev"` and `pwd` (expected:
+`/srv/dev-workspace/repos/<user>`). Network interfaces match the host because
+the container uses host networking. To run a command without opening a shell:
+
+```bash
+./robot-dev-enter shishujun 'id; pwd'
+```
+
 ## Current container modes and devices
 
 `robot-dev-start` manages one shared `robot-dev` container. Default `up` mode is
