@@ -258,7 +258,7 @@ LABEL org.nankai.robot-dev.moveit="${INSTALL_PIPER_MOVEIT}"
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends --no-remove \
-      fonts-noto python3-can; \
+      fonts-noto python3-can ros-${ROS_DISTRO}-example-interfaces; \
     if [ "${INSTALL_PIPER_MOVEIT}" = "1" ]; then \
       apt-get install -y --no-install-recommends --no-remove \
         ros-${ROS_DISTRO}-moveit \
