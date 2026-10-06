@@ -41,6 +41,43 @@ The container uses the host network and IPC namespaces and exposes the NVIDIA
 GPU through the NVIDIA runtime. It is not a security boundary: Docker-group
 members already have root-equivalent control of the host Docker daemon.
 
+## YASMIN 6.1.2 dependency layer (2026-10-04)
+
+YASMIN 6.1.2's ROS adapter requires `ros-humble-example-interfaces` for its
+compiled interface serialization support. The shared Dockerfile's final
+`runtime` apt list now declares this package. The existing `robot-dev`
+container was supplemented in place with version
+`0.9.3-2jammy.20260907.210328`; apt upgraded or removed no packages, and the
+shared container was not restarted or recreated.
+
+A durable image was also built and verified:
+
+- Tag: `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-yasmin6.1.2`.
+- ID: `sha256:cf7d686b920430365e78eb29d5b207b803338d1c90f96588ae5e08dc90b57bde`.
+- Base: the V10 image recorded below, ID `sha256:9ea863dc6ec1ee9d8c276484463701faac7d9c80b5f410a54dfc956f4cc37164`.
+- Debian package comparison against V10: exactly one addition,
+  `ros-humble-example-interfaces`; no version changes or removals.
+- Offline validation: Python Fibonacci interface import and its CMake package
+  configuration both present.
+
+Rebuild this maintenance layer from the infra directory:
+
+```bash
+docker build --network=host \
+  --build-arg RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio \
+  --build-arg INSTALL_PIPER_MOVEIT=0 \
+  --target runtime \
+  -t nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-yasmin6.1.2 - < Dockerfile
+```
+
+`INSTALL_PIPER_MOVEIT=0` skips installing MoveIt again; the V10 base already
+contains it. Building this tag does not select it in Compose. The current
+container still references V10 and includes the in-place dependency addition;
+container recreation from unmodified V10 would lose that addition. Select a
+verified image containing this dependency when next coordinating a shared
+container migration, following the existing migration procedure below. This
+layer does not incorporate the separate optional audio-runtime changes.
+
 ## Current V10 image: Pinocchio and Servo (2026-09-30)
 
 The current image tag is `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio`,
