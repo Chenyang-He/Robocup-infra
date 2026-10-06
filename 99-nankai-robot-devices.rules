@@ -16,8 +16,8 @@ SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", ATT
 # Match USB ancestors directly; PCM nodes do not inherit ID_VENDOR_ID properties.
 SUBSYSTEM=="sound", KERNEL=="controlC*", ATTRS{idVendor}=="0d8c", ATTRS{idProduct}=="0012", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/speaker_control"
 SUBSYSTEM=="sound", KERNEL=="pcmC*D0p", ATTRS{idVendor}=="0d8c", ATTRS{idProduct}=="0012", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/speaker_playback"
-SUBSYSTEM=="sound", KERNEL=="controlC*", ATTRS{idVendor}=="2207", ATTRS{idProduct}=="0001", ATTRS{serial}=="bc00144082118722410", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/mic_control"
-SUBSYSTEM=="sound", KERNEL=="pcmC*D0c", ATTRS{idVendor}=="2207", ATTRS{idProduct}=="0001", ATTRS{serial}=="bc00144082118722410", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/mic_capture"
+SUBSYSTEM=="sound", KERNEL=="controlC*", ATTRS{idVendor}=="2207", ATTRS{idProduct}=="0001", ATTRS{serial}=="1c00142575854692090", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/mic_control"
+SUBSYSTEM=="sound", KERNEL=="pcmC*D0c", ATTRS{idVendor}=="2207", ATTRS{idProduct}=="0001", ATTRS{serial}=="1c00142575854692090", GROUP:="devteam", MODE:="0660", SYMLINK+="robot/audio/mic_capture"
 
 # Intel RealSense D435i, udev serial 261443062945 (SDK serial 261622072338).
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b3a", ATTR{serial}=="261443062945", GROUP:="devteam", MODE:="0660"

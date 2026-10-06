@@ -11,7 +11,7 @@ from device_warnings import warning
 def resolve_audio(warn=None):
     identities = {
         "SPEAKER": ("0d8c", "0012", None, "p", "PLAYBACK"),
-        "MIC": ("2207", "0001", "bc00144082118722410", "c", "CAPTURE"),
+        "MIC": ("2207", "0001", "1c00142575854692090", "c", "CAPTURE"),
     }
     cards = []
     for control in glob.glob("/dev/snd/controlC*"):

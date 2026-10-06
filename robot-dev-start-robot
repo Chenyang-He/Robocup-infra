@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Compatibility entry: use the same warning policy as the shared mode selector.
+# Robot startup selects the newest locally available image in the Piper series.
 set -euo pipefail
 infra_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "${infra_dir}/robot_dev_modes.py" "${1:-up}" --mode robot
+if (($# == 0)); then set -- up; fi
+exec python3 "${infra_dir}/robot_dev_images.py" "$@" --mode robot

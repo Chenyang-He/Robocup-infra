@@ -41,6 +41,40 @@ The container uses the host network and IPC namespaces and exposes the NVIDIA
 GPU through the NVIDIA runtime. It is not a security boundary: Docker-group
 members already have root-equivalent control of the host Docker daemon.
 
+## Merged audio and YASMIN dependency image (2026-10-05)
+
+The V10 YASMIN and V11 audio images are not dependency supersets of one another.
+Isolated image inspection found exactly these Debian package differences:
+
+- V10 YASMIN only: `ros-humble-example-interfaces=0.9.3-2jammy.20260907.210328`.
+- V11 audio only: `alsa-utils=1.2.6-1ubuntu1`,
+  `libatopology2:arm64=1.2.6.1-1ubuntu1.2`, and
+  `libfftw3-single3:arm64=3.3.8-2ubuntu8`.
+- All common Debian package versions, all 93 Python distributions, and the
+  Servo/profile file hashes are identical. The YASMIN tag adds its ROS adapter
+  dependency; it does not install the YASMIN source project itself.
+
+The merged image is
+`nku/robot-dev:jp6.2-humble-isaac3.2-piper-v12-audio-yasmin6.1.2`, ID
+`sha256:99ec04d19c8428b806c630057b0890a014ea8053fba516157e70fd70694b8213`.
+It extends the verified V11 audio image with the pinned example-interfaces
+package. Its 1894 installed Debian packages are the exact union of the two
+input inventories; no existing version changed. Python distributions and
+Servo/profile hashes remain identical. Offline normal-user validation passed
+Fibonacci ROS serialization/deserialization, Pinocchio/Piper SDK/python-can
+imports, audio executable checks, and ROS package discovery for Servo,
+FoundationPose and RealSense. `dpkg --audit` reported no problems.
+
+```bash
+docker build --network=host --target yasmin-audio-runtime \
+  -t nku/robot-dev:jp6.2-humble-isaac3.2-piper-v12-audio-yasmin6.1.2 - < Dockerfile
+```
+
+Inventory comparisons, build log and verification JSON are saved under
+`/srv/dev-workspace/cache/wheeltec/image-dependency-merge-20261005/`.
+Building this image did not replace the running V11 container.
+The next `robot-dev-start-robot up` selects this V12 image by default.
+
 ## YASMIN 6.1.2 dependency layer (2026-10-04)
 
 YASMIN 6.1.2's ROS adapter requires `ros-humble-example-interfaces` for its
@@ -107,15 +141,24 @@ and checked image build helper remain in the project repository under
 `src/third_party/moveit_servo_reference/image/`. ROS packages that use
 Pinocchio directly must declare it in their own package metadata.
 
-`compose.common.yaml` defaults to V10. Dev mode creates or recreates the shared
-container with the selected Compose image. Robot mode preserves the image and
-runtime settings of an existing container; an image migration requires a robot
-`plan`, changing only `services.robot-dev.image` in its generated Compose file,
-validating it, and applying it with:
+`robot-dev-start-robot` defaults to the newest **local** image matching
+`nku/robot-dev:jp6.2-humble-isaac3.2-piper-vN[-suffix]`: the highest numeric
+version wins; variants of that version are ordered by image creation time.
+The current selected image is V12 audio + YASMIN dependencies. Pull or build a new version locally
+before using this entry point; it does not query remote registries.
+It preserves the existing container's runtime settings and refreshes available
+robot devices while applying the selected image. To preview or start it:
 
 ```bash
-docker compose --project-name infra -f <generated-config> up -d --force-recreate robot-dev
+./robot-dev-start-robot plan
+./robot-dev-start-robot
+# Optional explicit image override (also supported by robot-dev-start robot mode):
+ROBOT_DEV_IMAGE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v11-audio ./robot-dev-start-robot
 ```
+
+`check` and `down` do not select or upgrade an image. `compose.common.yaml`
+still defaults to V10 for dev mode. The general `robot-dev-start` robot mode
+preserves the existing image unless `ROBOT_DEV_IMAGE` is explicitly set.
 
 Container recreation stops existing processes. Coordinate with users first and
 restart their application nodes afterward. At the 2026-09-30 V10 build, the
@@ -153,6 +196,7 @@ robot; specify `--mode dev` for ordinary development without robot device
 mappings. Dev cameras are opt-in with `--camera d435i`, `d405`, or `both`.
 Both modes share host network/IPC and NVIDIA runtime; dev mode is not a physical
 hardware isolation boundary. Neither mode starts ROS drivers or configures CAN.
+Host CAN auto-UP is managed separately as described below.
 
 Robot mode resolves available serial, camera and audio devices by their host
 identity. Missing devices and SDK enumeration problems produce warnings and are

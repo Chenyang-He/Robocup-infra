@@ -24,7 +24,7 @@ class AudioIdentityTests(unittest.TestCase):
 
     def cards(self):
         return {"/dev/snd/controlC7": "ID_VENDOR_ID=0d8c\nID_MODEL_ID=0012\n",
-                "/dev/snd/controlC9": "ID_VENDOR_ID=2207\nID_MODEL_ID=0001\nID_SERIAL_SHORT=bc00144082118722410\n"}
+                "/dev/snd/controlC9": "ID_VENDOR_ID=2207\nID_MODEL_ID=0001\nID_SERIAL_SHORT=1c00142575854692090\n"}
 
     def test_renumbered_cards(self):
         found = self.resolve(self.cards())
@@ -39,7 +39,7 @@ class AudioIdentityTests(unittest.TestCase):
 
     def test_wrong_mic_serial_rejected(self):
         cards = self.cards()
-        cards["/dev/snd/controlC9"] = cards["/dev/snd/controlC9"].replace("bc00144082118722410", "wrong")
+        cards["/dev/snd/controlC9"] = cards["/dev/snd/controlC9"].replace("1c00142575854692090", "bc00144082118722410")
         with self.assertRaisesRegex(RuntimeError, "MIC.*found 0"):
             self.resolve(cards)
 

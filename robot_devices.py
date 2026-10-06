@@ -140,11 +140,13 @@ def robot_mode(action, user, api):
         raise api.PreflightError('Expected privileged=false.')
     devices, sdk_serials = discover(api)
     if action in ('up', 'plan'):
-        environment = dict(os.environ, ROBOT_DEV_IMAGE=info['Config']['Image'])
+        image = os.environ.get('ROBOT_DEV_IMAGE') or info['Config']['Image']
+        environment = dict(os.environ, ROBOT_DEV_IMAGE=image)
         document = json.loads(api.run(api.compose_args('compose.yaml') +
                              ['config', '--format', 'json'], env=environment))
         service = document['services'][api.CONTAINER]
         preserve_runtime(service, info)
+        service['image'] = image
         service['labels'] = {key: value for key, value in
                             (info['Config'].get('Labels') or {}).items()
                             if not key.startswith('com.docker.compose.')}

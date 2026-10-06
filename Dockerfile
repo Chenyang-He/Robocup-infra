@@ -6,6 +6,8 @@ ARG RUNTIME_BASE=toolchain
 ARG SERVO_RUNTIME_BASE=runtime
 ARG PINOCCHIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference@sha256:ba7d6b48e163c94b8041305defe450003f3546e7538abb96bdc3888ff8529f40
 ARG PINOCCHIO_DEB_VERSION=4.0.0-2jammy.20260607.124225
+ARG AUDIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio
+ARG YASMIN_AUDIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v11-audio
 FROM ${BASE_IMAGE} AS toolchain
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -81,6 +83,7 @@ RUN apt-get update \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ffmpeg \
+      alsa-utils \
       pulseaudio-utils \
       libpcap0.8-dev \
       libuvc-dev \
@@ -306,6 +309,42 @@ RUN set -eux; \
       >> /opt/piper/install-manifest/build-options.txt; \
     rm -rf /var/lib/apt/lists/*
 LABEL org.nankai.robot-dev.pinocchio="${PINOCCHIO_DEB_VERSION}"
+
+# Optional audio dependency layer on a verified existing development image.
+# Build and validate this target before coordinating shared-container migration.
+FROM ${AUDIO_RUNTIME_BASE} AS audio-runtime
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends --no-upgrade --no-remove alsa-utils; \
+    mkdir -p /opt/nankai/audio/install-manifest; \
+    dpkg-query -W > /opt/nankai/audio/install-manifest/debian-packages.tsv; \
+    command -v arecord; \
+    command -v aplay; \
+    rm -rf /var/lib/apt/lists/*
+LABEL org.nankai.robot-dev.audio="alsa-utils"
+
+# Merge the verified V11 audio dependency layer with the YASMIN 6.1.2
+# ROS adapter dependency. Existing packages must not be upgraded or removed.
+FROM ${YASMIN_AUDIO_RUNTIME_BASE} AS yasmin-audio-runtime
+ARG EXAMPLE_INTERFACES_DEB_VERSION=0.9.3-2jammy.20260907.210328
+RUN set -eux; \
+    mkdir -p /opt/nankai/yasmin-audio/install-manifest; \
+    dpkg-query -W > /opt/nankai/yasmin-audio/install-manifest/packages-before.tsv; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends --no-upgrade --no-remove \
+      "ros-humble-example-interfaces=${EXAMPLE_INTERFACES_DEB_VERSION}"; \
+    test "$(dpkg-query -W -f='${Version}' ros-humble-example-interfaces)" \
+      = "${EXAMPLE_INTERFACES_DEB_VERSION}"; \
+    dpkg-query -W > /opt/nankai/yasmin-audio/install-manifest/packages-after.tsv; \
+    cp /opt/nankai/yasmin-audio/install-manifest/packages-after.tsv \
+      /opt/piper/install-manifest/debian-packages.tsv; \
+    python3 -m pip freeze > /opt/piper/install-manifest/python-packages.txt; \
+    printf 'EXAMPLE_INTERFACES_DEB_VERSION=%s\n' "${EXAMPLE_INTERFACES_DEB_VERSION}" \
+      >> /opt/piper/install-manifest/build-options.txt; \
+    command -v arecord; command -v aplay; \
+    test -f /opt/ros/humble/share/example_interfaces/cmake/example_interfacesConfig.cmake; \
+    rm -rf /var/lib/apt/lists/*
+LABEL org.nankai.robot-dev.yasmin-dependencies="6.1.2"
 
 # Preserve the existing empty-context/default build; select --target
 # servo-reference explicitly through the project's checked build helper.
