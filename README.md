@@ -156,3 +156,35 @@ The optional `compose.waypoint-patrol.yaml` is a manual chassis/LiDAR-only
 profile and is not handled by `robot-dev-start`. It starts no patrol node and
 does not configure CAN; select an image explicitly and coordinate its use as a
 shared-container recreation.
+
+## Piper USB-CAN on the host
+
+The host udev rule matches the `gs_usb` adapter by USB serial
+`002E001A5547571120343930`, names its SocketCAN interface `can_arm`, and runs
+`ip link` to set 1 Mbps and bring it up. No systemd service or container
+privilege is involved. The rule only handles device `add`; it does not take an
+already-UP interface down or reset it. Replaying the add rule against an
+already-UP adapter may make `ip` report an error rather than alter the active
+link.
+
+Install or remove the host rule with:
+
+```bash
+sudo ./configure-host-can-arm.sh install
+sudo ./configure-host-can-arm.sh remove
+```
+
+Installation reloads udev rules but does not replay device events or change the
+current CAN interface. Reconnect the adapter during a supervised maintenance
+window to apply and verify the rule. Check the interface on the host and in the
+host-networked container with:
+
+```bash
+ip -details link show can_arm
+docker exec robot-dev ip -details link show can_arm
+```
+
+The expected state is `UP`, bitrate `1000000`, and `ERROR-ACTIVE`. Removing the
+rule also removes the previous managed service/helper and CAN `.link` file; it
+does not change the current interface state. The unrelated USB Ethernet `.link`
+configuration remains managed by `configure-host-device-names.sh`.

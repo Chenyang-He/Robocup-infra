@@ -4,7 +4,6 @@ set -euo pipefail
 
 RULE_SOURCE="/srv/dev-workspace/infra/99-nankai-robot-devices.rules"
 RULE_INSTALLED="/etc/udev/rules.d/99-nankai-robot-devices.rules"
-CAN_LINK_SOURCE="${INFRA_DIR:-/srv/dev-workspace/infra}/10-nankai-can-arm.link"
 ETH_LINK_SOURCE="${INFRA_DIR:-/srv/dev-workspace/infra}/10-nankai-robot-usb-eth.link"
 NETWORK_DIR=/etc/systemd/network
 RULE_MARKER="# BEGIN Nankai persistent net and camera names"
@@ -101,13 +100,11 @@ fi
 
 install -m 0644 "${RULE_SOURCE}" "${RULE_INSTALLED}"
 install -d -m 0755 "${NETWORK_DIR}"
-install -m 0644 "${CAN_LINK_SOURCE}" "${NETWORK_DIR}/10-nankai-can-arm.link"
 install -m 0644 "${ETH_LINK_SOURCE}" "${NETWORK_DIR}/10-nankai-robot-usb-eth.link"
 udevadm control --reload-rules
 udevadm trigger --action=add --subsystem-match=video4linux
 udevadm settle
 
-rename_down_interface "002E001A5547571120343930" "can_arm"
 rename_down_interface "006C1FF7BF7461" "robot_usb_eth"
 
 echo

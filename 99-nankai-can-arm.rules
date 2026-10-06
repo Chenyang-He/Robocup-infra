@@ -1,0 +1,2 @@
+# Piper USB-CAN: the adapter serial is the identity; do not use USB or canN order.
+ACTION=="add", SUBSYSTEM=="net", SUBSYSTEMS=="usb", ENV{ID_SERIAL_SHORT}=="002E001A5547571120343930", NAME="can_arm", RUN+="/usr/sbin/ip link set dev can_arm up type can bitrate 1000000 restart-ms 0"
