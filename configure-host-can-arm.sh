@@ -20,7 +20,8 @@ legacy_service=/etc/systemd/system/nankai-can-arm.service
 legacy_helper=/usr/local/sbin/nankai-can-arm-up
 legacy_link=/etc/systemd/network/10-nankai-can-arm.link
 marker='# Piper USB-CAN: the adapter serial is the identity; do not use USB or canN order.'
-legacy_marker='# Nankai can_arm auto-UP'
+legacy_rule_marker='# Nankai can_arm auto-up'
+legacy_unit_marker='# Nankai can_arm auto-UP'
 link_marker='# Persistent name for the Piper/candleLight USB-CAN adapter.'
 
 for command_name in install cp grep rm systemctl udevadm; do
@@ -44,9 +45,9 @@ check_managed_file() {
 }
 
 check_managed_file "${rule_target}" "${marker}"
-check_managed_file "${legacy_rule}" "${legacy_marker}"
-check_managed_file "${legacy_service}" "${legacy_marker}"
-check_managed_file "${legacy_helper}" "${legacy_marker}"
+check_managed_file "${legacy_rule}" "${legacy_rule_marker}"
+check_managed_file "${legacy_service}" "${legacy_unit_marker}"
+check_managed_file "${legacy_helper}" "${legacy_unit_marker}"
 check_managed_file "${legacy_link}" "${link_marker}"
 
 backup_dir="/var/backups/nankai-can-arm/$(date +%Y%m%d-%H%M%S)-$$"
