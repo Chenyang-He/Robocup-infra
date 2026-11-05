@@ -32,7 +32,7 @@ def discover(api):
     cameras, sdk_serials = api.resolve_devices('both')
     # USB is provided by the bus mount; UVC character devices still need devices:.
     devices.extend((path, path) for path in cameras if path.startswith('/dev/video'))
-    devices.extend((path, path) for path in resolve_audio(warn=warning).values())
+    resolve_audio(warn=warning)
     for path in ('/dev/robot/astra_s', '/dev/robot/usb_can'):
         try:
             api.accessible_device(path)
@@ -157,7 +157,8 @@ def robot_mode(action, user, api):
         targets = {target for _, target in devices}
         for item in info['HostConfig'].get('Devices') or []:
             source, target = item['PathOnHost'], item['PathInContainer']
-            if target in targets or target in SERIAL_DEVICES or target.startswith('/dev/video'):
+            if (target in targets or target in SERIAL_DEVICES or target.startswith('/dev/video')
+                    or target.startswith('/dev/snd/')):
                 continue
             if Path(source).is_char_device():
                 devices.append((source, target))
@@ -165,7 +166,8 @@ def robot_mode(action, user, api):
                 warning(f'Previously mapped device {source} is absent; omitting from new container.')
         service['devices'] = [{'source': source, 'target': target, 'permissions': 'rwm'}
                               for source, target in devices]
-        for path, readonly in [('/dev/bus/usb', False), ('/dev/robot', True)]:
+        for path, readonly in [('/dev/bus/usb', False), ('/dev/robot', True),
+                               ('/dev/snd', False)]:
             if Path(path).is_dir():
                 service['volumes'] = [v for v in service['volumes'] if v['target'] != path]
                 service['volumes'].append({'type': 'bind', 'source': path,
@@ -173,7 +175,7 @@ def robot_mode(action, user, api):
             else:
                 warning(f'Missing host directory {path}; omitting mount.')
         service['device_cgroup_rules'] = list(dict.fromkeys(
-            (info['HostConfig'].get('DeviceCgroupRules') or []) + ['c 189:* rmw']))
+            (info['HostConfig'].get('DeviceCgroupRules') or []) + ['c 189:* rmw', 'c 116:* rw']))
         config_path = (Path('/srv/dev-workspace/cache') / user /
                        f'robot-dev-{os.getuid()}-{os.getpid()}.compose.json')
         config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -193,9 +195,16 @@ def robot_mode(action, user, api):
     if info.get('State', {}).get('Status') != 'running':
         raise api.PreflightError('robot-dev is not running.')
     mounts = {item['Destination'] for item in info.get('Mounts', [])}
-    for path in ('/dev/bus/usb', '/dev/robot'):
+    for path in ('/dev/bus/usb', '/dev/robot', '/dev/snd'):
         if path not in mounts:
             warning(f'Container is missing {path} mount; continuing.')
     check_mappings(info, devices, user, sdk_serials, api)
+    for path in resolve_audio(warn=warning).values():
+        try:
+            api.run(['docker', 'exec', '--user', user, api.CONTAINER,
+                     'bash', '-c', 'test -c "$1" && test -r "$1" && test -w "$1"',
+                     'bash', path])
+        except api.PreflightError as error:
+            warning(f'{path}: container audio access check failed: {error}')
     print(f'robot-dev running: mode=robot device_policy=warn user={user} image={info["Config"]["Image"]}')
     print('Only available, identified devices were provisioned; warnings do not certify hardware readiness.')

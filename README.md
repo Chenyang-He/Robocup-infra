@@ -230,7 +230,13 @@ Stable host aliases and container paths:
 The consolidated host udev file is `99-nankai-robot-devices.rules`; install or
 refresh host names with `sudo ./configure-host-device-names.sh`. Docker device
 mappings are a creation-time snapshot, so reconnecting hardware requires another
-preflight and container recreation. Do not map all of `/dev`, use dynamic
+preflight and container recreation for serial and camera devices. Robot mode
+bind-mounts `/dev/snd` and permits ALSA character devices (major 116), so sound
+nodes can change after reconnecting without recreating the container. This grants
+access to sound devices subject to host file permissions, not only the two USB
+audio devices. Select audio by card identity, not card number; applications with
+an open stream may need to reopen it after disconnect. The microphone serial
+control device remains a static mapping. Do not map all of `/dev`, use dynamic
 `/dev/videoN` values in configuration, or enable `privileged: true`.
 
 The optional `compose.waypoint-patrol.yaml` is a manual chassis/LiDAR-only
@@ -269,3 +275,8 @@ The expected state is `UP`, bitrate `1000000`, and `ERROR-ACTIVE`. Removing the
 rule also removes the previous managed service/helper and CAN `.link` file; it
 does not change the current interface state. The unrelated USB Ethernet `.link`
 configuration remains managed by `configure-host-device-names.sh`.
+
+## Nvblox
+
+See [nvblox installation and validation](nvblox.md) for the pinned ARM64
+`nvblox-runtime` image target and current-container verification results.

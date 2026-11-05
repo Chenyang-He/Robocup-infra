@@ -8,6 +8,7 @@ ARG PINOCCHIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-re
 ARG PINOCCHIO_DEB_VERSION=4.0.0-2jammy.20260607.124225
 ARG AUDIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio
 ARG YASMIN_AUDIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v11-audio
+ARG NVBLOX_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v12-audio-yasmin6.1.2-servo-no-feedback-age@sha256:ecd5dbf22815ac46857fccb4ba9b11ad5aec9f27d8394667bd3dfd5eacd2e169
 FROM ${BASE_IMAGE} AS toolchain
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -345,6 +346,25 @@ RUN set -eux; \
     test -f /opt/ros/humble/share/example_interfaces/cmake/example_interfacesConfig.cmake; \
     rm -rf /var/lib/apt/lists/*
 LABEL org.nankai.robot-dev.yasmin-dependencies="6.1.2"
+
+# Nvblox core, ROS node, Nav2 and RViz plugins on the verified V12 image.
+# Select --target nvblox-runtime; the full example/model stack is not required.
+FROM ${NVBLOX_RUNTIME_BASE} AS nvblox-runtime
+ARG NVBLOX_DEB_VERSION=3.2.5-0jammy
+RUN set -eux; \
+    mkdir -p /opt/nankai/nvblox/install-manifest; \
+    dpkg-query -W > /opt/nankai/nvblox/install-manifest/packages-before.tsv; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends --no-upgrade --no-remove \
+      "ros-humble-nvblox-msgs=${NVBLOX_DEB_VERSION}" \
+      "ros-humble-nvblox-nav2=${NVBLOX_DEB_VERSION}" \
+      "ros-humble-nvblox-ros=${NVBLOX_DEB_VERSION}" \
+      "ros-humble-nvblox-ros-common=${NVBLOX_DEB_VERSION}" \
+      "ros-humble-nvblox-ros-python-utils=${NVBLOX_DEB_VERSION}" \
+      "ros-humble-nvblox-rviz-plugin=${NVBLOX_DEB_VERSION}"; \
+    dpkg-query -W > /opt/nankai/nvblox/install-manifest/packages-after.tsv; \
+    rm -rf /var/lib/apt/lists/*
+LABEL org.nankai.robot-dev.nvblox="${NVBLOX_DEB_VERSION}"
 
 # Preserve the existing empty-context/default build; select --target
 # servo-reference explicitly through the project's checked build helper.
