@@ -9,6 +9,7 @@ ARG PINOCCHIO_DEB_VERSION=4.0.0-2jammy.20260607.124225
 ARG AUDIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio
 ARG YASMIN_AUDIO_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v11-audio
 ARG NVBLOX_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v12-audio-yasmin6.1.2-servo-no-feedback-age@sha256:ecd5dbf22815ac46857fccb4ba9b11ad5aec9f27d8394667bd3dfd5eacd2e169
+ARG RUST_RUNTIME_BASE=nku/robot-dev:jp6.2-humble-isaac3.2-v13-nvblox@sha256:58aa17a1daee1d4246a3017f42ba12e895fd162acd1eb686d9d12d8e56a33284
 FROM ${BASE_IMAGE} AS toolchain
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -365,6 +366,18 @@ RUN set -eux; \
     dpkg-query -W > /opt/nankai/nvblox/install-manifest/packages-after.tsv; \
     rm -rf /var/lib/apt/lists/*
 LABEL org.nankai.robot-dev.nvblox="${NVBLOX_DEB_VERSION}"
+
+# Rust required by SAM3 tokenizers; retain the complete validated V13 environment.
+# Toolchains are shared read-only; Cargo downloads use each developer's CARGO_HOME.
+FROM ${RUST_RUNTIME_BASE} AS rust-runtime
+USER root
+ENV RUSTUP_HOME=/opt/rustup
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
+ && CARGO_HOME=/opt/cargo sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.90.0 \
+ && chmod -R a+rX /opt/rustup /opt/cargo \
+ && rm /tmp/rustup-init.sh
+ENV PATH=/opt/cargo/bin:${PATH}
+LABEL org.nankai.robot-dev.rust="1.90.0"
 
 # Preserve the existing empty-context/default build; select --target
 # servo-reference explicitly through the project's checked build helper.

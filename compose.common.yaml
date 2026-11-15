@@ -1,7 +1,7 @@
 services:
   robot-dev:
-    # Current shared image with Servo reference and Pinocchio dependencies.
-    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio}
+    # Shared V13 dependencies plus the fixed Rust 1.90.0 toolchain.
+    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-isaac3.2-v14-rust1.90.0}
     container_name: robot-dev
     restart: "no"
     init: true
