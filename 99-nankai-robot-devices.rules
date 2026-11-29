@@ -1,5 +1,8 @@
 # Stable identities and least-privilege access for the currently installed robot devices.
 
+# Host DRM render nodes retain their ownership across the /dev bind.
+SUBSYSTEM=="drm", KERNEL=="renderD*", RUN+="/usr/bin/setfacl -m g:1003:rw $devnode"
+
 # WheelTec CH343 serial devices. The symlinks follow the physical device across USB ports.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="0002", GROUP:="devteam", MODE:="0660", SYMLINK+="wheeltec_controller"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="0001", GROUP:="devteam", MODE:="0660", SYMLINK+="wheeltec_lidar"

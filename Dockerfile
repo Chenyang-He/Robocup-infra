@@ -20,7 +20,7 @@ ARG INSTALL_SLAM=0
 ARG INSTALL_REALSENSE=0
 ARG TEAM_GROUP=devteam
 ARG TEAM_GID=1003
-ARG TEAM_USERS="zhongche:1001:1004 wangpinbo:1002:1005 limingcheng:1003:1006 wanghaoyu:1004:1007 hechenyang:1005:1008 chenjiacheng:1006:1009 wangshaobo:1007:1010 shifengyuan:1008:1011 shishujun:1009:1012 meiyiwei:1010:1013"
+ARG TEAM_USERS="wheeltec:1000:1000 zhongche:1001:1004 wangpinbo:1002:1005 limingcheng:1003:1006 wanghaoyu:1004:1007 hechenyang:1005:1008 chenjiacheng:1006:1009 wangshaobo:1007:1010 shifengyuan:1008:1011 shishujun:1009:1012 meiyiwei:1010:1013"
 
 ENV TZ=${TZ} \
     LANG=en_US.UTF-8 \
@@ -378,6 +378,12 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-in
  && rm /tmp/rustup-init.sh
 ENV PATH=/opt/cargo/bin:${PATH}
 LABEL org.nankai.robot-dev.rust="1.90.0"
+
+# The deployed V14 already contains the robot stack and the other team users.
+FROM nku/robot-dev:jp6.2-humble-isaac3.2-v14-rust1.90.0 AS desktop-runtime
+RUN groupadd --gid 1000 wheeltec \
+ && useradd --no-log-init --uid 1000 --gid 1000 --groups devteam,video,render,dialout \
+      --home-dir /srv/dev-workspace/homes/wheeltec --create-home --shell /bin/bash wheeltec
 
 # Preserve the existing empty-context/default build; select --target
 # servo-reference explicitly through the project's checked build helper.

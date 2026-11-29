@@ -38,7 +38,10 @@ class CameraSelectionTests(unittest.TestCase):
         usb = [f"/dev/bus/usb/002/{offset + i + 1:03}" for i in range(usb_count)]
         for node in video + usb:
             self.nodes[node] = dict(props)
-        return video + usb
+        directory = f"/dev/robot/cameras/{name}"
+        if serial != next(iter(modes.CAMERA_IDENTITIES[name][1])):
+            directory += f"/{serial}"
+        return directory
 
     def test_each_approved_camera_alone(self):
         for name, (_, identities) in modes.CAMERA_IDENTITIES.items():
@@ -56,11 +59,11 @@ class CameraSelectionTests(unittest.TestCase):
                 with self.subTest(d435=d435, d405=d405):
                     self.nodes.clear()
                     expected = self.add_camera("d435i", d435)
-                    expected += self.add_camera("d405", d405, offset=6)
-                    paths, sdk = modes.resolve_devices("both")
-                    self.assertEqual(paths, expected)
-                    self.assertEqual(sdk, [modes.CAMERA_IDENTITIES["d435i"][1][d435],
-                                           modes.CAMERA_IDENTITIES["d405"][1][d405]])
+                    expected_d405 = self.add_camera("d405", d405, offset=6)
+                    self.assertEqual(modes.resolve_devices("both"), [
+                        (expected, modes.CAMERA_IDENTITIES["d435i"][1][d435]),
+                        (expected_d405, modes.CAMERA_IDENTITIES["d405"][1][d405]),
+                    ])
 
     def test_ambiguous_same_model_refused_for_both_models(self):
         for name, (_, identities) in modes.CAMERA_IDENTITIES.items():
@@ -81,12 +84,6 @@ class CameraSelectionTests(unittest.TestCase):
                 with patch.dict(os.environ, {f"{name.upper()}_UDEV_SERIAL": choices[1]}):
                     self.assertEqual(modes.resolve_camera(name), (expected, identities[choices[1]]))
 
-    def test_partial_second_camera_does_not_trigger_fallback(self):
-        self.add_camera("d435i", "261443062945")
-        self.add_camera("d435i", "261143060065", count=1, usb_count=0, offset=6)
-        with self.assertRaisesRegex(modes.PreflightError, "Multiple allowlisted"):
-            modes.resolve_camera("d435i")
-
     def test_pinned_absent_camera_does_not_fall_back(self):
         self.add_camera("d405", "255323072043")
         os.environ["D405_UDEV_SERIAL"] = "255323074186"
@@ -100,9 +97,8 @@ class CameraSelectionTests(unittest.TestCase):
     def test_both_missing_model_warns_and_keeps_available_camera(self):
         expected = self.add_camera("d405", "255323072043")
         with patch.object(modes, "warning") as warn:
-            paths, serials = modes.resolve_devices("both")
-        self.assertEqual(paths, expected)
-        self.assertEqual(serials, ["260522271306"])
+            cameras = modes.resolve_devices("both")
+        self.assertEqual(cameras, [(expected, "260522271306")])
         warn.assert_called_once()
 
     def test_unknown_serial_refused(self):
@@ -141,18 +137,16 @@ class CameraSelectionTests(unittest.TestCase):
         os.environ["D435I_SDK_SERIAL"] = "261722075334"
         self.assertEqual(modes.resolve_camera("d435i")[1], "261722075334")
 
-    def test_partial_or_duplicate_nodes_refused(self):
-        for count, usb_count in ((0, 1), (5, 1), (7, 1), (6, 0), (6, 2)):
-            with self.subTest(count=count, usb_count=usb_count):
-                self.nodes.clear()
-                self.add_camera("d435i", "261143060065", count=count, usb_count=usb_count)
-                with self.assertRaisesRegex(modes.PreflightError, "expected 6 UVC and 1 USB"):
-                    modes.resolve_camera("d435i")
+    def test_duplicate_usb_nodes_refused(self):
+        self.add_camera("d435i", "261143060065", usb_count=2)
+        with self.assertRaisesRegex(modes.PreflightError, "expected 1 USB"):
+            modes.resolve_camera("d435i")
 
-    def test_permissions_checked_on_every_selected_node(self):
-        expected = self.add_camera("d435i", "261143060065")
+    def test_only_usb_identity_is_probed(self):
+        self.add_camera("d435i", "261143060065")
         modes.resolve_camera("d435i")
-        self.assertEqual([call.args[0] for call in self.access.call_args_list], expected)
+        self.access.assert_called_once_with("/dev/bus/usb/002/001")
+        modes.glob.glob.assert_called_once_with("/dev/bus/usb/[0-9][0-9][0-9]/[0-9][0-9][0-9]")
 
     def test_permission_failure_not_swallowed(self):
         self.add_camera("d435i", "261143060065")
@@ -162,31 +156,32 @@ class CameraSelectionTests(unittest.TestCase):
 
     def test_none_never_probes_devices(self):
         with patch.object(modes, "resolve_camera", side_effect=AssertionError("unexpected probe")):
-            self.assertEqual(modes.resolve_devices("none"), ([], []))
+            self.assertEqual(modes.resolve_devices("none"), [])
 
     def test_robot_wrapper_uses_shared_warning_policy(self):
         with patch("robot_devices.robot_mode") as robot:
             modes.main(["up", "--mode", "robot"])
         self.assertEqual(robot.call_args.args[:2], ("up", "tester"))
 
-    def test_dev_up_maps_selected_nodes_only(self):
+    def test_dev_up_enables_dynamic_camera_access(self):
         expected = self.add_camera("d435i", "261143060065")
         with patch.object(modes, "run") as run, patch.object(modes, "check_dev") as check:
             modes.main(["up", "--mode", "dev", "--camera", "d435i"])
             self.assertEqual(run.call_count, 2)
             overlay = json.loads(run.call_args.kwargs["input_text"])
             service = overlay["services"]["robot-dev"]
-            self.assertEqual(service["devices"], [f"{path}:{path}:rwm" for path in expected])
-            self.assertNotIn("volumes", service)
-            self.assertNotIn("privileged", service)
-            check.assert_called_once_with("d435i", expected, ["261722075334"], "tester")
+            self.assertNotIn("devices", service)
+            self.assertEqual(service["volumes"], [modes.camera_mount()])
+            self.assertEqual(service["device_cgroup_rules"], list(modes.CAMERA_DEVICE_RULES))
+            self.assertIs(service["privileged"], False)
+            check.assert_called_once_with("d435i", [(expected, "261722075334")], "tester")
 
     def test_missing_camera_warns_but_dev_still_starts(self):
         with patch.object(modes, "run") as run, patch.object(modes, "check_dev"), \
                 patch.object(modes, "warning") as warn:
             modes.main(["up", "--mode", "dev", "--camera", "d435i"])
         self.assertEqual(run.call_count, 2)
-        self.assertEqual(json.loads(run.call_args.kwargs["input_text"])["services"]["robot-dev"]["devices"], [])
+        self.assertNotIn("devices", json.loads(run.call_args.kwargs["input_text"])["services"]["robot-dev"])
         warn.assert_called_once()
 
     def test_ambiguous_camera_never_recreates(self):

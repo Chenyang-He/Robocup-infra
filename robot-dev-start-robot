@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Robot startup selects the newest locally available image in the Piper series.
+# Robot startup selects the newest local version, including Piper and v13+ tags.
 set -euo pipefail
 infra_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if (($# == 0)); then set -- up; fi

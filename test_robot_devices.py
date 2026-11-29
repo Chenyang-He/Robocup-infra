@@ -1,7 +1,7 @@
-"""Regression tests for incomplete hardware and preserving unrelated settings."""
+"""Regression tests for device discovery and Compose configuration authority."""
 import contextlib
-import copy
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -33,7 +33,7 @@ class DeviceWarningTests(unittest.TestCase):
 
     def test_robot_with_no_devices_continues_discovery(self):
         with patch.object(modes, 'accessible_device', side_effect=modes.DeviceUnavailable('missing')), \
-                patch.object(modes, 'resolve_devices', return_value=([], [])), \
+                patch.object(modes, 'resolve_devices', return_value=[]), \
                 patch.object(robot_devices, 'resolve_audio', return_value={}), \
                 patch.object(robot_devices, 'check_can'), \
                 patch.object(robot_devices, 'warning') as warn:
@@ -45,38 +45,53 @@ class DeviceWarningTests(unittest.TestCase):
             {'PathOnHost': '/dev/video0', 'PathInContainer': '/dev/video0'}]}}
         with patch.object(robot_devices, 'warning') as warn, patch.object(modes, 'run') as run:
             robot_devices.check_mappings(info, [('/dev/wheeltec_lidar', '/dev/wheeltec_lidar')],
-                                         'tester', [], modes)
+                                         'tester', modes)
             warn.assert_called_once()
             run.assert_not_called()
 
-    def test_runtime_is_preserved(self):
-        info = {'Config': {'Image': 'existing-v7', 'Env': ['EXISTING=value', 'CYCLONEDDS_URI'],
-                          'Cmd': ['sleep', 'infinity'], 'WorkingDir': '/srv/dev-workspace',
-                          'Tty': True, 'OpenStdin': True},
-                'HostConfig': {'NetworkMode': 'host', 'IpcMode': 'host', 'Runtime': 'nvidia',
-                               'Privileged': False, 'SecurityOpt': ['label=disable'],
-                               'CapAdd': ['SYS_PTRACE'], 'Init': True,
-                               'RestartPolicy': {'Name': 'no'},
-                               'LogConfig': {'Type': 'json-file', 'Config': {'max-size': '20m'}},
-                               'ShmSize': 67108864},
-                'Mounts': [{'Type': 'bind', 'Source': '/srv/dev-workspace',
-                            'Destination': '/srv/dev-workspace', 'RW': True,
-                            'Propagation': 'rprivate'}]}
-        original = copy.deepcopy(info)
-        service = {'image': 'old-v3', 'environment': {'CYCLONEDDS_URI': 'unwanted'}}
-        robot_devices.preserve_runtime(service, info)
-        self.assertEqual(info, original)
-        self.assertEqual(service['image'], 'existing-v7')
-        self.assertEqual(service['environment'], {'EXISTING': 'value', 'CYCLONEDDS_URI': None})
-        self.assertEqual(service['security_opt'], ['label=disable'])
-        self.assertEqual(service['runtime'], 'nvidia')
-        self.assertEqual(service['volumes'][0]['source'], '/srv/dev-workspace')
-
     def test_camera_sdk_failure_is_warning(self):
-        with patch.object(modes, 'run', side_effect=modes.PreflightError('SDK timeout')), \
+        with patch.object(modes, 'run', side_effect=['', modes.PreflightError('SDK timeout')]), \
                 patch.object(robot_devices, 'warning') as warn:
-            robot_devices.check_mappings({'HostConfig': {}}, [], 'tester', ['123'], modes)
+            robot_devices.check_cameras([('/dev/robot/cameras/d435i', '123')], 'tester', modes)
             warn.assert_called_once()
+
+
+class ComposeConfigurationTests(unittest.TestCase):
+    def test_plan_uses_compose_without_old_container_settings(self):
+        info = {'Config': {'Image': 'old-image', 'Env': ['OLD=value', 'PATH=/old'],
+                          'Labels': {'com.docker.compose.project': 'infra',
+                                     'com.docker.compose.service': 'robot-dev'}},
+                'HostConfig': {'Devices': [{'PathOnHost': '/old', 'PathInContainer': '/old'}],
+                               'DeviceCgroupRules': ['old-rule']}}
+        document = {'services': {'robot-dev': {
+            'image': 'compose-v14', 'environment': {'CURRENT': 'value'},
+            'volumes': [], 'labels': {'current': 'label'}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            def local_path(value):
+                return Path(tmp) if value == '/srv/dev-workspace/cache' else Path(value)
+            with patch.object(modes, 'inspect_container', return_value=info), \
+                    patch.object(robot_devices, 'discover', return_value=([], [])), \
+                    patch.object(robot_devices, 'warning'), \
+                    patch.object(robot_devices, 'Path', side_effect=local_path), \
+                    patch.object(modes, 'run', return_value=json.dumps(document)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                robot_devices.robot_mode('plan', 'tester', modes)
+            rendered = json.loads(next((Path(tmp) / 'tester').glob('*.compose.json')).read_text())
+        service = rendered['services']['robot-dev']
+        self.assertEqual(service['image'], 'compose-v14')
+        self.assertEqual(service['environment'], {'CURRENT': 'value'})
+        self.assertEqual(service['labels'], {'current': 'label'})
+        self.assertEqual(service['devices'], [])
+        self.assertEqual(service['volumes'], [modes.camera_mount()])
+        self.assertEqual(service['device_cgroup_rules'], [*modes.CAMERA_DEVICE_RULES, 'c 116:* rw'])
+        self.assertIs(service['privileged'], False)
+
+    def test_unmanaged_container_requires_manual_removal(self):
+        with patch.object(modes, 'inspect_container', return_value={'Config': {'Labels': {}}}), \
+                patch.object(modes, 'run') as run:
+            with self.assertRaisesRegex(modes.PreflightError, 'docker rm -f robot-dev'):
+                robot_devices.robot_mode('up', 'tester', modes)
+            run.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -41,6 +41,77 @@ The container uses the host network and IPC namespaces and exposes the NVIDIA
 GPU through the NVIDIA runtime. It is not a security boundary: Docker-group
 members already have root-equivalent control of the host Docker daemon.
 
+## Desktop competition image (2026-11-28)
+
+V15 adds the `wheeltec` desktop account (UID/GID 1000) to V14. Build it
+from the infra directory with the local V14 image:
+
+```bash
+docker build --network=none --target desktop-runtime \
+  -t nku/robot-dev:jp6.2-humble-isaac3.2-v15-wheeltec - < Dockerfile
+```
+
+Compose and `robot-dev-start-robot` default to V15 on this machine.
+Use `./robot-dev-start-robot up` to recreate the shared container when idle,
+then verify the desktop account with `docker exec --user wheeltec robot-dev id`.
+
+## Rust toolchain image (2026-11-15)
+
+The V14 image is `nku/robot-dev:jp6.2-humble-isaac3.2-v14-rust1.90.0`.
+It adds Rust/Cargo 1.90.0 with the minimal profile to the pinned V13 nvblox
+image; existing Debian and Python packages are retained. This is the shared
+`robot-dev` image, not a separate SAM3 service image. Project sources, models,
+`build/` and `install/` remain on the workspace bind mount.
+
+Build this maintenance target explicitly (the historical default Dockerfile
+target still builds the original toolchain/runtime path):
+
+```bash
+cd /srv/dev-workspace/infra
+docker build --network=host --build-arg http_proxy --build-arg https_proxy \
+  --target rust-runtime \
+  -t nku/robot-dev:jp6.2-humble-isaac3.2-v14-rust1.90.0 .
+```
+
+Rust is installed under `/opt/rustup` and its command proxies under
+`/opt/cargo/bin`, already on PATH. Ordinary development users can read/execute
+the shared installation. Cargo registry/git caches remain under each user's
+own `CARGO_HOME` (by default `$HOME/.cargo`); no external Rust cache installation
+or manual environment export is required. Do not update the shared toolchain
+from a development shell; build a new image for a toolchain version change.
+
+Validation passed in a device-free temporary container as the normal `shishujun`
+user: Rust/Cargo versions and login-shell PATH, a clean build of the perception
+interfaces and SAM3, all eight tokenizer references, and `segment_node` library
+resolution. Existing TensorRT/Pinocchio/Piper SDK/ROS imports passed. Debian
+(1900 packages) and Python (96 distributions) inventories match V13 exactly;
+all 48 infra unit tests passed. No live GPU inference or hardware acceptance
+was performed. Evidence is retained under
+`/srv/dev-workspace/cache/shishujun/robot-dev-v14-rust-validation/`.
+Image ID: `sha256:ad1256dfeab55ca571d7e37accc1efea9d4f1326d123840c787cb9317dc8f717`.
+
+Robot recreation uses the current Compose configuration and selected image.
+No environment, image, runtime settings or device mappings are copied from the old container.
+
+`robot-dev-start up --mode robot` uses the Compose default unless
+`ROBOT_DEV_IMAGE` is provided. To select an image explicitly:
+
+```bash
+cd /srv/dev-workspace/infra
+ROBOT_DEV_IMAGE=nku/robot-dev:jp6.2-humble-isaac3.2-v14-rust1.90.0 ./robot-dev-start-robot plan
+# After coordinating interruption of shared-container workloads:
+ROBOT_DEV_IMAGE=nku/robot-dev:jp6.2-humble-isaac3.2-v14-rust1.90.0 ./robot-dev-start-robot up
+./robot-dev-start-robot check
+```
+
+Building/tagging the image and changing defaults do not replace the running
+container. `up` immediately recreates and starts it, interrupting its processes.
+`docker start robot-dev` only starts the existing container and never applies a
+new image. Restart policy remains `no`; no host boot service is introduced.
+For rollback, use the same `plan`/`up` commands with
+`ROBOT_DEV_IMAGE=nku/robot-dev:jp6.2-humble-isaac3.2-v13-nvblox`.
+Retain V13 until the new shared container has been accepted.
+
 ## Merged audio and YASMIN dependency image (2026-10-05)
 
 The V10 YASMIN and V11 audio images are not dependency supersets of one another.
@@ -109,12 +180,12 @@ contains it. Building this tag does not select it in Compose. The current
 container still references V10 and includes the in-place dependency addition;
 container recreation from unmodified V10 would lose that addition. Select a
 verified image containing this dependency when next coordinating a shared
-container migration, following the existing migration procedure below. This
+container recreation, using the explicit image selection commands below. This
 layer does not incorporate the separate optional audio-runtime changes.
 
-## Current V10 image: Pinocchio and Servo (2026-09-30)
+## Historical V10 image: Pinocchio and Servo (2026-09-30)
 
-The current image tag is `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio`,
+The historical V10 image tag is `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v10-pinocchio`,
 ID `sha256:9ea863dc6ec1ee9d8c276484463701faac7d9c80b5f410a54dfc956f4cc37164`.
 It is based on the reviewed V9 Servo image
 `nku/robot-dev:jp6.2-humble-isaac3.2-piper-v9-servo-reference`, ID
@@ -142,11 +213,12 @@ and checked image build helper remain in the project repository under
 Pinocchio directly must declare it in their own package metadata.
 
 `robot-dev-start-robot` defaults to the newest **local** image matching
-`nku/robot-dev:jp6.2-humble-isaac3.2-piper-vN[-suffix]`: the highest numeric
+`nku/robot-dev:jp6.2-humble-isaac3.2-[piper-]vN[-suffix]` (the `piper-`
+prefix is optional): the highest numeric
 version wins; variants of that version are ordered by image creation time.
-The current selected image is V12 audio + YASMIN dependencies. Pull or build a new version locally
+This includes `jp6.2-humble-isaac3.2-v13-nvblox`. Pull or build a new version locally
 before using this entry point; it does not query remote registries.
-It preserves the existing container's runtime settings and refreshes available
+It uses the current Compose runtime settings and refreshes available
 robot devices while applying the selected image. To preview or start it:
 
 ```bash
@@ -156,9 +228,14 @@ robot devices while applying the selected image. To preview or start it:
 ROBOT_DEV_IMAGE=nku/robot-dev:jp6.2-humble-isaac3.2-piper-v11-audio ./robot-dev-start-robot
 ```
 
-`check` and `down` do not select or upgrade an image. `compose.common.yaml`
-still defaults to V10 for dev mode. The general `robot-dev-start` robot mode
-preserves the existing image unless `ROBOT_DEV_IMAGE` is explicitly set.
+Robot mode requires the existing `robot-dev` to belong to Compose project
+`infra`, service `robot-dev`. An unmanaged or foreign container causes an error
+with instructions to remove it manually using `docker rm -f robot-dev`.
+The scripts do not back up, rename or restore old containers.
+
+`check` and `down` do not select or upgrade an image. Both dev mode and the general
+`robot-dev-start` robot mode use the Compose default unless `ROBOT_DEV_IMAGE`
+is explicitly set. `robot-dev-start-robot` selects the newest local matching image.
 
 Container recreation stops existing processes. Coordinate with users first and
 restart their application nodes afterward. At the 2026-09-30 V10 build, the
@@ -228,16 +305,21 @@ Stable host aliases and container paths:
 | Microphone control and capture | `/dev/robot/audio/mic_control`, `/dev/robot/audio/mic_capture` |
 
 The consolidated host udev file is `99-nankai-robot-devices.rules`; install or
-refresh host names with `sudo ./configure-host-device-names.sh`. Docker device
-mappings are a creation-time snapshot, so reconnecting hardware requires another
-preflight and container recreation for serial and camera devices. Robot mode
-bind-mounts `/dev/snd` and permits ALSA character devices (major 116), so sound
-nodes can change after reconnecting without recreating the container. This grants
-access to sound devices subject to host file permissions, not only the two USB
-audio devices. Select audio by card identity, not card number; applications with
-an open stream may need to reopen it after disconnect. The microphone serial
-control device remains a static mapping. Do not map all of `/dev`, use dynamic
-`/dev/videoN` values in configuration, or enable `privileged: true`.
+refresh host names with `sudo ./configure-host-device-names.sh`. Robot mode and
+camera-enabled dev mode bind-mount host `/dev` at `/dev`, preserve host IPC and
+grant USB (major 189) and V4L2 (major 81) character device access. Dev mode with
+`--camera none` keeps its existing device configuration. These rules grant
+access by major number, subject to host file permissions. RealSense selection is
+still by SDK serial. Robot mode additionally permits ALSA (major 116); serial
+control devices keep their individual mappings. Container mode stays unprivileged.
+
+Reconnecting a camera updates its video nodes and udev links in the existing
+container. Use `robot-dev-start check` to verify the connected selected cameras'
+links and permissions under the verification user. Restart the affected camera
+node if its driver cannot resume publishing after reconnect. With the recursive
+`/dev` bind, the container uses the host SHM and devpts submounts. Verify that
+`df -h /dev/shm` matches the host and that `docker exec -it robot-dev tty`
+allocates a PTY on the target Docker and NVIDIA runtime versions.
 
 The optional `compose.waypoint-patrol.yaml` is a manual chassis/LiDAR-only
 profile and is not handled by `robot-dev-start`. It starts no patrol node and

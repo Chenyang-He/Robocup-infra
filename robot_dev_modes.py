@@ -17,6 +17,7 @@ CONTAINER = "robot-dev"
 PROJECT = "infra"
 MODE_LABEL = "org.nankai.robot-dev.mode"
 CAMERA_LABEL = "org.nankai.robot-dev.cameras"
+CAMERA_DEVICE_RULES = ("c 189:* rmw", "c 81:* rmw")
 CAMERAS = ("none", "d435i", "d405", "both")
 # USB/udev identity -> librealsense identity. Never select by /dev/videoN order.
 CAMERA_IDENTITIES = {
@@ -115,27 +116,23 @@ def accessible_device(path):
 
 def resolve_camera(name):
     product, identities = camera_spec(name)
-    found = {serial: {"video": [], "usb": []} for serial in identities}
+    found = {serial: [] for serial in identities}
     observed = set()
-    for kind, pattern in (
-        ("video", "/dev/video[0-9]*"),
-        ("usb", "/dev/bus/usb/[0-9][0-9][0-9]/[0-9][0-9][0-9]"),
-    ):
-        for path in glob.glob(pattern):
-            try:
-                value = properties(path)
-            except PreflightError as error:
-                warning(f'Device query unavailable for {path}: {error}; skipping.')
-                continue
-            if (value.get("ID_VENDOR_ID"), value.get("ID_MODEL_ID")) != ("8086", product):
-                continue
-            serial = value.get("ID_SERIAL_SHORT", "<missing>")
-            observed.add(serial)
-            if serial in found:
-                found[serial][kind].append(path)
+    for path in glob.glob("/dev/bus/usb/[0-9][0-9][0-9]/[0-9][0-9][0-9]"):
+        try:
+            value = properties(path)
+        except PreflightError as error:
+            warning(f'Device query unavailable for {path}: {error}; skipping.')
+            continue
+        if (value.get("ID_VENDOR_ID"), value.get("ID_MODEL_ID")) != ("8086", product):
+            continue
+        serial = value.get("ID_SERIAL_SHORT", "<missing>")
+        observed.add(serial)
+        if serial in found:
+            found[serial].append(path)
     # Even a partially enumerated second allowed device is ambiguous. Do not
     # silently fall back from a broken camera to another physical camera.
-    present = [serial for serial, nodes in found.items() if nodes["video"] or nodes["usb"]]
+    present = [serial for serial, nodes in found.items() if nodes]
     if not present:
         raise DeviceUnavailable(f"Required camera {name}: no selected allowlisted camera is connected; "
                              f"allowed: {', '.join(identities)}; "
@@ -149,47 +146,46 @@ def resolve_camera(name):
     if expected_sdk is not None and expected_sdk != sdk_serial:
         raise PreflightError(f"{name}: USB serial {serial} requires SDK serial {sdk_serial}, "
                              f"not {expected_sdk!r}; update or unset {name.upper()}_SDK_SERIAL.")
-    video, usb = found[serial]["video"], found[serial]["usb"]
-    video.sort(key=lambda path: int(Path(path).name[5:]))
-    if len(video) != 6 or len(usb) != 1:
-        raise DeviceUnavailable(f"Required camera {name} (USB serial {serial}): expected 6 UVC "
-                             f"and 1 USB nodes, found {len(video)} and {len(usb)}. "
-                             "Connect the selected camera or explicitly choose --camera none.")
-    paths = video + usb
-    for path in paths:
-        accessible_device(path)
-    print(f"Resolved {name} USB serial={serial} SDK serial={sdk_serial}: {' '.join(paths)}", flush=True)
-    return paths, sdk_serial
+    usb = found[serial]
+    if len(usb) != 1:
+        raise DeviceUnavailable(f"Required camera {name} (USB serial {serial}): expected 1 USB "
+                                f"node, found {len(usb)}.")
+    accessible_device(usb[0])
+    links = Path("/dev/robot/cameras") / name
+    if serial != next(iter(CAMERA_IDENTITIES[name][1])):
+        links /= serial
+    print(f"Resolved {name} USB serial={serial} SDK serial={sdk_serial}: {usb[0]}", flush=True)
+    return str(links), sdk_serial
 
 
 def resolve_devices(camera):
     selected = ("d435i", "d405") if camera == "both" else (() if camera == "none" else (camera,))
-    paths, sdk_serials = [], []
+    cameras = []
     for name in selected:
         try:
-            found, sdk_serial = resolve_camera(name)
+            cameras.append(resolve_camera(name))
         except DeviceUnavailable as error:
             warning(str(error) + "; skipping this camera, continuing.")
-            continue
-        paths.extend(found)
-        sdk_serials.append(sdk_serial)
-    if len(paths) != len(set(paths)):
-        raise PreflightError("Selected cameras resolved to overlapping device paths.")
-    return paths, sdk_serials
+    return cameras
 
 
-def dev_overlay(camera, devices):
-    return json.dumps({"services": {CONTAINER: {
-        "labels": {MODE_LABEL: "dev", CAMERA_LABEL: camera},
-        "devices": [f"{path}:{path}:rwm" for path in devices],
-    }}})
+def camera_mount():
+    return {"type": "bind", "source": "/dev", "target": "/dev"}
+
+
+def dev_overlay(camera):
+    service = {"labels": {MODE_LABEL: "dev", CAMERA_LABEL: camera}}
+    if camera != "none":
+        service.update(privileged=False, volumes=[camera_mount()],
+                       device_cgroup_rules=list(CAMERA_DEVICE_RULES))
+    return json.dumps({"services": {CONTAINER: service}})
 
 
 def compose_args(file_name):
     return ["docker", "compose", "--project-name", PROJECT, "-f", str(INFRA / file_name)]
 
 
-def validate_dev_container(info, camera, devices):
+def validate_dev_container(info, camera):
     if info.get("State", {}).get("Status") != "running":
         raise PreflightError("robot-dev is not running.")
     if stored_selection(info) != ("dev", camera):
@@ -199,30 +195,39 @@ def validate_dev_container(info, camera, devices):
         raise PreflightError("robot-dev must remain privileged=false.")
     if (host.get("NetworkMode"), host.get("IpcMode"), host.get("Runtime")) != ("host", "host", "nvidia"):
         raise PreflightError("Expected host network/IPC and NVIDIA runtime.")
-    mapped = [(item["PathOnHost"], item["PathInContainer"], item["CgroupPermissions"])
-              for item in host.get("Devices") or []]
-    if sorted(mapped) != sorted((path, path, "rwm") for path in devices):
-        warning("Camera device mappings differ from available selected devices; recreate to refresh.")
-    if host.get("DeviceCgroupRules"):
-        raise PreflightError("Dev mode must not grant broad device cgroup rules.")
     mounts = info.get("Mounts", [])
-    if any(item["Destination"] == "/dev" or item["Destination"].startswith("/dev/") for item in mounts):
-        raise PreflightError("Dev mode must not bind-mount /dev or the entire USB bus.")
+    if camera == "none":
+        if host.get("DeviceCgroupRules") or host.get("Devices") or any(
+                item["Destination"] == "/dev" or item["Destination"].startswith("/dev/")
+                for item in mounts):
+            raise PreflightError("Dev mode with cameras=none must not grant device passthrough.")
+    else:
+        validate_camera_mount(info)
     if not any(item.get("Type") == "bind" and item.get("RW") is True
                and item.get("Source") == "/srv/dev-workspace"
                and item.get("Destination") == "/srv/dev-workspace" for item in mounts):
         raise PreflightError("Shared workspace bind mount is missing or read-only.")
 
 
-def check_dev(camera, devices, sdk_serials, user):
+def validate_camera_mount(info):
+    host = info["HostConfig"]
+    if host.get("Privileged") is not False or host.get("IpcMode") != "host":
+        raise PreflightError("Expected privileged=false and host IPC.")
+    if not set(CAMERA_DEVICE_RULES).issubset(host.get("DeviceCgroupRules") or []) or not any(
+            item["Type"] == "bind" and item["Source"] == item["Destination"] == "/dev"
+            for item in info.get("Mounts", [])):
+        raise PreflightError("Dynamic camera passthrough is missing. Recreate robot-dev explicitly.")
+
+
+def check_dev(camera, cameras, user):
     info = inspect_container()
-    validate_dev_container(info, camera, devices)
+    validate_dev_container(info, camera)
     prefix = ["docker", "exec", "--user", user, CONTAINER]
     run(prefix + ["bash", "-lc", "set -e; source /opt/ros/humble/setup.bash; "
                   "test \"$ROS_DISTRO\" = humble; test \"$(uname -m)\" = aarch64; "
                   "printf 'arch=%s ros=%s\\n' \"$(uname -m)\" \"$ROS_DISTRO\""], capture=False)
-    from robot_devices import check_mappings
-    check_mappings(info, [(path, path) for path in devices], user, sdk_serials, sys.modules[__name__])
+    from robot_devices import check_cameras
+    check_cameras(cameras, user, sys.modules[__name__])
     print(f"robot-dev running: mode=dev cameras={camera} user={user} image={info['Config']['Image']}")
     print("Missing-device warnings do not certify hardware readiness.")
 
@@ -254,15 +259,15 @@ def main(argv=None):
     if actual_camera and camera != actual_camera:
         raise PreflightError("Requested camera selection differs from running container; recreate explicitly.")
     user = verify_user()
-    devices, sdk_serials = resolve_devices(camera)
+    cameras = resolve_devices(camera)
     if args.action == "up":
-        overlay = dev_overlay(camera, devices)
+        overlay = dev_overlay(camera)
         command = compose_args("compose.dev.yaml") + ["-f", "-"]
         run(command + ["config", "--quiet"], input_text=overlay)
         print(f"Recreating shared robot-dev: mode=dev cameras={camera}. "
               "No robot device acceptance is performed.", flush=True)
         run(command + ["up", "-d", "--force-recreate"], input_text=overlay, capture=False)
-    check_dev(camera, devices, sdk_serials, user)
+    check_dev(camera, cameras, user)
 
 
 if __name__ == "__main__":

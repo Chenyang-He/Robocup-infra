@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select the newest local Piper image before starting the shared robot container."""
+"""Select the newest local robot image before starting the shared container."""
 import json
 import os
 import re
@@ -9,7 +9,7 @@ from datetime import datetime
 import robot_dev_modes as modes
 
 REPOSITORY = 'nku/robot-dev'
-TAG = re.compile(r'jp6\.2-humble-isaac3\.2-piper-v([0-9]+)(?:-[A-Za-z0-9_.-]+)?')
+TAG = re.compile(r'jp6\.2-humble-isaac3\.2-(?:piper-)?v([0-9]+)(?:-[A-Za-z0-9_.-]+)?')
 
 
 def creation_key(value):
@@ -31,7 +31,7 @@ def latest_local_image():
             candidates[f"{REPOSITORY}:{row['Tag']}"] = int(match[1])
     if not candidates:
         raise modes.PreflightError(
-            'No local jp6.2-humble-isaac3.2-piper-vN image found; '
+            'No local jp6.2-humble-isaac3.2-[piper-]vN image found; '
             'pull the desired image first or set ROBOT_DEV_IMAGE.')
     version = max(candidates.values())
     tags = sorted(tag for tag, number in candidates.items() if number == version)

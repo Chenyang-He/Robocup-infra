@@ -34,9 +34,18 @@ class ImageSelectionTests(unittest.TestCase):
             base + 'next': '2026-10-02T10:00:00Z'})
         self.assertTrue(selected.endswith('-next'))
 
+    def test_v13_without_piper_prefix_wins_over_newer_v12(self):
+        tags = ['jp6.2-humble-isaac3.2-piper-v12-audio',
+                'jp6.2-humble-isaac3.2-v13-nvblox']
+        selected = self.select(tags, {tags[0]: '2026-11-09T00:00:00Z',
+                                      tags[1]: '2026-11-07T00:00:00Z'})
+        self.assertEqual(selected, images.REPOSITORY + ':' + tags[1])
+
     def test_unrelated_tags_are_rejected(self):
         with self.assertRaisesRegex(images.modes.PreflightError, 'No local'):
             self.select(['latest', '<none>', 'jp6.2-humble-v99',
+                         'jp6.2-humble-isaac3.2-v99bad',
+                         'jp6.2-humble-isaac3.2-v13-nvblox-backup:invalid',
                          'jp6.2-humble-isaac3.2-piper-v99bad'], {})
 
     def test_explicit_override_skips_discovery(self):

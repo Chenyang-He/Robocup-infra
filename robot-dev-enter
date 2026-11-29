@@ -3,7 +3,7 @@ set -euo pipefail
 
 user_name="${1:-${USER:-}}"
 if [[ "${1:-}" != "" ]]; then shift; fi
-case " ${ROBOT_DEV_USERS:-zhongche wangpinbo limingcheng wanghaoyu hechenyang chenjiacheng wangshaobo shifengyuan shishujun meiyiwei} " in
+case " ${ROBOT_DEV_USERS:-wheeltec zhongche wangpinbo limingcheng wanghaoyu hechenyang chenjiacheng wangshaobo shifengyuan shishujun meiyiwei} " in
   *" ${user_name} "*) ;;
   *) echo "unsupported container user: ${user_name}" >&2; exit 2 ;;
 esac

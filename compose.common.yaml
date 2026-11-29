@@ -1,7 +1,7 @@
 services:
   robot-dev:
-    # Shared V13 dependencies plus the fixed Rust 1.90.0 toolchain.
-    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-isaac3.2-v14-rust1.90.0}
+    # V14 robot stack plus the wheeltec desktop account.
+    image: ${ROBOT_DEV_IMAGE:-nku/robot-dev:jp6.2-humble-isaac3.2-v15-wheeltec}
     container_name: robot-dev
     restart: "no"
     init: true
